@@ -28,3 +28,18 @@ def test_romaji_needs_no_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", no_network)
     monkeypatch.setattr(socket, "getaddrinfo", no_network)
     assert _MacronCutlet().romaji("東京", capitalize=False) == "Tōkyō"
+
+
+@pytest.mark.parametrize("src,expected", [
+    ("行こう", "ikō"), ("でしょう", "deshō"), ("思おう", "omoō"),
+    ("思う", "omou"), ("言う", "iu"),
+])
+def test_romaji_volitional_long_vowels_and_dictionary_form_u(src, expected):
+    assert romaji(src) == expected
+
+
+@pytest.mark.parametrize("src,expected", [
+    ("わたくしは", "watakushi wa"), ("ワタクシ", "watakushi"),
+])
+def test_romaji_keeps_reading_of_written_kana(src, expected):
+    assert romaji(src) == expected
