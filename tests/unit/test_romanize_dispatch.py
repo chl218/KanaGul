@@ -26,3 +26,7 @@ def test_dispatch_ko_returns_romanization_and_no_unknowns():
 
 def test_dispatch_ko_reports_unreadable_chars():
     assert romanize("사랑 ㅋㅋ", "ko", "yale") == ("sarang ㅋㅋ", ["ㅋ"])
+
+
+def test_dispatch_zh_reports_unreadable_chars():
+    assert romanize("我𠮷", "zh", "yale") == ("wǒ 𠮷", ["𠮷"])

@@ -31,7 +31,8 @@ def romanize(text: str, lang: Lang, cantonese_style: str) -> tuple[str, list[str
         case "zh":
             from kanagul.romanize.chinese import pinyin
 
-            return pinyin(text), []
+            out = pinyin(text)
+            return out, _unknown_chars(out)
         case "yue":
             from kanagul.romanize.chinese import cantonese
 
