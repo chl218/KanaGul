@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,7 +51,7 @@ def expand_inputs(args: list[str]) -> list[Path]:
         else:
             raise InputError(f"not found: {arg}")
         for m in matches:
-            found.setdefault(str(m).casefold(), m)
+            found.setdefault(os.path.normcase(os.path.abspath(m)), m)
     return sorted(found.values(), key=lambda m: (m.name.casefold(), str(m).casefold()))
 
 

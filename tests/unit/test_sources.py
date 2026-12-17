@@ -86,3 +86,10 @@ def test_pair_published_match_and_none():
 def test_pair_published_mismatch_flags():
     lines, flag = pair_published(["a", "b"], 3, TrackKind.EN, "song.en.txt")
     assert lines is None and flag.reason == FlagReason.PUBLISHED_IGNORED and "expected 3" in flag.detail
+
+
+def test_expand_inputs_dedupes_relative_and_absolute(tmp_path, monkeypatch):
+    (tmp_path / "song.mp3").write_bytes(b"")
+    monkeypatch.chdir(tmp_path)
+    got = expand_inputs([str(tmp_path / "song.mp3"), "song.mp3", "./song.mp3", "."])
+    assert len(got) == 1
