@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from kanagul.audio import MediaError
-from kanagul.config import MAX_CAPTION_MUSIC_S, PHASED_MODEL_BYTES
+from kanagul.config import LEAD_S, LINGER_S, MAX_CAPTION_MUSIC_S, PHASED_MODEL_BYTES
 from kanagul.models import Word, TrackKind
 from kanagul.ollama_client import OllamaUnavailable
 from kanagul.pipeline import Engines, RunOptions, existing_outputs, needs_phased, run
@@ -515,7 +515,7 @@ def test_guessed_lines_are_clamped_to_music_max(tmp_path):
         s, ms = rest.split(",")
         return int(h) * 3600 + int(mi) * 60 + int(s) + int(ms) / 1000
 
-    assert secs(end) - secs(start) <= MAX_CAPTION_MUSIC_S
+    assert secs(end) - secs(start) <= MAX_CAPTION_MUSIC_S + LEAD_S + LINGER_S + 0.001  # written times carry lead and linger
     assert "lyric line placed with low confidence" in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
 
 
@@ -706,7 +706,7 @@ def test_default_timeline_offset_applies_to_every_srt_not_the_report(tmp_path):
     (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
     Rig().run([m], timeline_start_s=3600.0)
     for suffix in ("ja", "ja-romaji", "ja-en"):
-        assert _first_times(tmp_path / f"song.{suffix}.srt")[:2] == ["01:00:00,000", "01:00:10,000"]
+        assert _first_times(tmp_path / f"song.{suffix}.srt")[:2] == ["01:00:00,000", "01:00:09,950"]
     report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
     assert "offset by 01:00:00 for the Resolve timeline" in report
 
@@ -715,7 +715,7 @@ def test_zero_timeline_start_gives_zero_based_srts_and_no_note(tmp_path):
     m = media(tmp_path)
     (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
     Rig().run([m], timeline_start_s=0.0)
-    assert _first_times(tmp_path / "song.ja.srt")[:2] == ["00:00:00,000", "00:00:10,000"]
+    assert _first_times(tmp_path / "song.ja.srt")[:2] == ["00:00:00,000", "00:00:09,950"]
     assert "offset by" not in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
 
 
@@ -747,3 +747,14 @@ def test_english_track_is_formatted_and_reading_speed_flagged(tmp_path):
     report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
     assert report.count("reading speed above 20 characters per second") == 1
     assert "00:00:00,000  [en]  reading speed" in report
+
+
+def test_written_srts_get_timing_rules_and_match_across_tracks(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text("[00:10.00]こんにちは\n[00:12.00]\n", encoding="utf-8")
+    [res] = Rig().run([m])
+    assert res.status == "ok"
+    for suffix in ("ja", "ja-romaji", "ja-en"):
+        assert timing_lines(tmp_path / f"song.{suffix}.srt") == ["01:00:09,950 --> 01:00:12,500"]
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert "09,950" not in report and "12,500" not in report

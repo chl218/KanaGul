@@ -19,18 +19,17 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kanagul.config import MAX_CAPTION_MUSIC_S, MIN_CAPTION_S, TRANSLATION_FAILED
+from kanagul.config import MAX_CAPTION_MUSIC_S, MAX_EARLY_S, MIN_GAP_S, MIN_CAPTION_S, TRANSLATION_FAILED
 from kanagul.models import Caption
 
 ACCURACY_TARGET = 0.98  # onset, coverage and transcription
-ONSET_EARLY_S = 0.1  # a caption may start up to 0.1 s early, never late (spec: Timing rules)
+ONSET_EARLY_S = MAX_EARLY_S  # a caption may start up to 0.1 s early, never late (spec: Timing rules)
 SAME_EMOTION_TARGET = 0.95
 IMAGERY_TARGET = 0.85
 IMAGERY_MIN_LINES = 3
 READING_SPEED_CPS = 20.0
 F1_BAND = (0.70, 0.85)  # expected literal-word range for standard subtitles; report only
 UNCOVERED_MIN_S = 1.0
-MIN_GAP_S = 0.084  # 2 frames at 24 fps
 JUDGE_MODEL = "gpt-oss:20b"
 JUDGE_BATCH = 5
 ALIGN_MIN_RATIO = 0.7  # romanization similarity for a fuzzy line alignment

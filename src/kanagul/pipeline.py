@@ -38,6 +38,7 @@ from kanagul.scripts import detect_text_language
 from kanagul.segment import build_captions, native_limits, wrap_text
 from kanagul.sources import find_sibling_text, find_sidecars, read_lines, split_bilingual_txt, split_trilingual_txt
 from kanagul.sources import pair_published
+from kanagul.timing import apply_timing_rules
 from kanagul.srt import apply_lyric_marks, format_timestamp, write_srt
 from kanagul.report import write_report
 from kanagul.transcribe import AlignedLine, Transcript, fill_unplaced, normalize_for_match
@@ -522,7 +523,7 @@ def _stage_native(job: FileJob, rt: _Runtime) -> None:
     else:
         job.lang = _transcribed_captions(job, rt)
     job.out_dir.mkdir(parents=True, exist_ok=True)
-    write_srt(job.srt_path(TrackKind.NATIVE, rt.opts), job.native, rt.opts.timeline_start_s)
+    write_srt(job.srt_path(TrackKind.NATIVE, rt.opts), apply_timing_rules(job.native), rt.opts.timeline_start_s)
 
 
 def _published_for(job: FileJob, rt: _Runtime, pub: _Published | None, track: TrackKind) -> list[str | None] | None:
@@ -566,7 +567,7 @@ def _stage_roman(job: FileJob, rt: _Runtime) -> None:
     job.roman = _derived(job, texts)
     used = pub is not None and job.pub_roman is not None and any(pub)
     job.sources[TrackKind.ROMAN] = job.pub_roman.source if used else "generated"  # type: ignore[union-attr]
-    write_srt(job.srt_path(TrackKind.ROMAN, rt.opts), job.roman, rt.opts.timeline_start_s)
+    write_srt(job.srt_path(TrackKind.ROMAN, rt.opts), apply_timing_rules(job.roman), rt.opts.timeline_start_s)
 
 
 def _stage_english(job: FileJob, rt: _Runtime) -> None:
@@ -590,7 +591,7 @@ def _stage_english(job: FileJob, rt: _Runtime) -> None:
     job.en = _derived(job, texts)
     job.flags += reading_speed_flags(job.native, job.en)
     marked = apply_lyric_marks(job.en, rt.opts.lyric_marks) if job.music else job.en
-    write_srt(job.srt_path(TrackKind.EN, rt.opts), marked, rt.opts.timeline_start_s)
+    write_srt(job.srt_path(TrackKind.EN, rt.opts), apply_timing_rules(marked), rt.opts.timeline_start_s)
 
 
 def _stage_check(job: FileJob, rt: _Runtime) -> None:
