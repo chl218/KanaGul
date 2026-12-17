@@ -29,7 +29,10 @@ def romanize(text: str, lang: Lang, cantonese_style: str) -> tuple[str, list[str
             out = romaji(text)
             return out, _unknown_chars(out)
         case "ko":
-            raise NotImplementedError("Korean romanization is added in Task 8")
+            from kanagul.romanize.korean import romanize_korean
+
+            out = romanize_korean(text)
+            return out, _unknown_chars(out)
         case "zh" | "yue":
             raise ChineseNotBuilt()
     raise ValueError(f"unknown language: {lang!r}")

@@ -21,3 +21,11 @@ def test_dispatch_ja_returns_romaji_and_no_unknowns():
 
 def test_dispatch_ja_reports_unreadable_chars():
     assert romanize("사랑東京", "ja", "yale") == ("사랑 tōkyō", ["사", "랑"])
+
+
+def test_dispatch_ko_returns_romanization_and_no_unknowns():
+    assert romanize("사랑해 baby", "ko", "yale") == ("saranghae baby", [])
+
+
+def test_dispatch_ko_reports_unreadable_chars():
+    assert romanize("사랑 ㅋㅋ", "ko", "yale") == ("sarang ㅋㅋ", ["ㅋ"])
