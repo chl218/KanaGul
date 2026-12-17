@@ -183,7 +183,7 @@ kanagul <inputs...> [options]   # files and/or folders
 
 ### Timing rules (decided with the user, 2026-12-17)
 These apply to every caption on every track, whether timed from Whisper, from alignment or from an `.lrc`. The SRT is written with these adjustments; the report's times stay the raw audio times.
-- **In-time: never late.** A caption starts at the first syllable or slightly before it. Target lead **0.1 s** (about 3 frames) before the vocal onset. Allowed window: up to **0.25 s early**, and **0 s late**. A caption that starts after the vocals come in is a defect.
+- **In-time: on the first syllable, never late** (user's practical timing rule, 2026-12-17). Sync the start to the first syllable. The target lead is **1–2 frames** (taken as **0.05 s**). A caption may be nudged back at most **3 frames or 100 ms**, taken as **0.1 s** early. It is never late. The allowed window is **0.1 s early to 0 s late**. A caption that starts after the vocals come in is a defect.
 - **Out-time: linger.** A caption stays up about **0.5 s** past the end of the vocals so the viewer can finish reading, unless the next caption needs the screen sooner.
 - **Minimum duration:** **1.0 s** (in the 0.8–1 s practice range), so nothing flashes.
 - **Gap between cues:** at least **2 frames** between one caption's end and the next caption's start, taken as **0.084 s** (2 frames at 24 fps, which is also at least 2 frames at 30 and 60 fps). The frame rate isn't known, because kanagul only sees audio.
