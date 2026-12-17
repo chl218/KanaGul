@@ -1,0 +1,50 @@
+"""Dev-only accuracy evaluation (not shipped in the package).
+
+Usage: python scripts/evaluate.py [--samples samples] [--work DIR] [--song SUBSTRING ...] [--json OUT]
+
+Runs kanagul on each sample mp3 alone (song mode, --timeline-start 0) and scores the output SRTs
+against the .lrc timeline and the .txt lyrics next to it. Prints numbers and timestamps only.
+"""
+
+import argparse
+import sys
+import tempfile
+from pathlib import Path
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--samples", type=Path, default=Path("samples"))
+    ap.add_argument("--work", type=Path, help="keep outputs here (default: a temporary folder)")
+    ap.add_argument("--song", action="append", default=[], help="only songs whose name contains this")
+    args = ap.parse_args(argv)
+
+    from kanagul.evaluate import SONGS, format_result, meets_target, run_song
+    from kanagul.ollama_client import OllamaClient
+
+    client = OllamaClient()
+    results = []
+    with tempfile.TemporaryDirectory() as tmp:
+        work = args.work or Path(tmp)
+        for spec in SONGS:
+            if args.song and not any(s.casefold() in spec.stem.casefold() for s in args.song):
+                continue
+            res = run_song(spec, args.samples, work, client)
+            if res is None:
+                print(f"{spec.stem}: skipped (mp3, .lrc or .txt missing)")
+                continue
+            results.append(res)
+            print(format_result(res), flush=True)
+    print("\nsong | onset | coverage | transcription | same emotion | zero distortion | imagery | natural | readable")
+    for r in results:
+        t = r.translation
+        img = "n/a" if t.imagery_pct is None else f"{t.imagery_pct * 100:.1f}"
+        print(
+            f"{r.stem[:24]} | {r.onset.pct * 100:.1f} | {r.coverage.pct * 100:.1f} | {r.transcription * 100:.1f} | "
+            f"{t.same_emotion_pct * 100:.1f} | {t.clean_pct * 100:.1f} | {img} | {t.natural_pct * 100:.1f} | {r.readable * 100:.1f}"
+        )
+    return 0 if results and all(meets_target(r) for r in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

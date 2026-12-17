@@ -1,5 +1,5 @@
 from kanagul.models import Caption
-from kanagul.srt import format_timestamp, render_srt, write_srt
+from kanagul.srt import format_timestamp, parse_srt, render_srt, write_srt
 
 
 def test_format_timestamp():
@@ -43,3 +43,10 @@ def test_parse_timeline_start():
         except ValueError:
             continue
         raise AssertionError(bad)
+
+
+def test_parse_srt_round_trips_render_srt():
+    caps = [Caption(1.0, 2.5, "a"), Caption(3.0, 4.25, "b\nc"), Caption(3723.457, 3725.0, "d")]
+    assert parse_srt(render_srt(caps)) == caps
+    assert parse_srt("\ufeff" + render_srt(caps).replace("\r\n", "\n")) == caps
+    assert parse_srt("") == []

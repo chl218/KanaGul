@@ -55,3 +55,30 @@ def parse_timeline_start(text: str) -> float:
         raise ValueError(f"'{text}' is not HH:MM:SS, HH:MM:SS.mmm or 0")
     frac = m.group(4)
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + (int(frac) / 10 ** len(frac) if frac else 0.0)
+
+
+_SRT_TIME = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})")
+
+
+def _srt_seconds(text: str) -> float:
+    m = _SRT_TIME.fullmatch(text.strip())
+    if m is None:
+        raise ValueError(f"bad SRT timestamp: {text!r}")
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + int(m.group(4).ljust(3, "0")) / 1000
+
+
+def parse_srt(text: str) -> list[Caption]:
+    """Parse SRT text (CRLF or LF, optional BOM) back into captions; multi-line text is joined with \\n."""
+    blocks = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n\n")
+    out: list[Caption] = []
+    for block in blocks:
+        lines = block.strip("\n").split("\n")
+        if not lines or not lines[0].strip():
+            continue
+        if "-->" not in lines[0]:
+            lines = lines[1:]  # the caption number
+        if not lines or "-->" not in lines[0]:
+            raise ValueError(f"SRT block without a timing line: {block[:40]!r}")
+        start, end = lines[0].split("-->")
+        out.append(Caption(_srt_seconds(start), _srt_seconds(end), "\n".join(lines[1:])))
+    return out
