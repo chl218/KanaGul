@@ -197,7 +197,7 @@ def _build_engines(ollama_url: str, failures: list[Exception] | None = None):
     def energy(path: Path):
         from kanagul.separate import VocalEnergy
 
-        return VocalEnergy(path)
+        return VocalEnergy(path).db  # the pipeline wants a callable (start, end) -> dBFS
 
     from kanagul.ollama_client import OllamaClient
 

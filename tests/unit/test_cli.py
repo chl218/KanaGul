@@ -366,3 +366,18 @@ def test_help_lists_options(capsys):
     out = capsys.readouterr().out
     for opt in ("--music", "--lyrics", "--check-llm", "--cantonese-style", "--ollama-url", "--quiet", "setup"):
         assert opt in out
+
+
+def test_energy_factory_returns_a_callable_over_time_spans(monkeypatch):
+    import kanagul.separate as separate
+
+    class FakeEnergy:
+        def __init__(self, path):
+            self.path = path
+
+        def db(self, start, end):
+            return -12.5
+
+    monkeypatch.setattr(separate, "VocalEnergy", FakeEnergy)
+    energy = cli._build_engines("http://localhost:11434").energy_factory(Path("vocals.wav"))
+    assert energy(1.0, 2.0) == -12.5  # the pipeline and guard call energy(start, end)
