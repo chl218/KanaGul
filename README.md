@@ -47,7 +47,12 @@ published text that belongs to a neighbouring line, and wording or style, are no
   near-synonym verb that shifts the sense slightly, and units where our line covers only
   part of a longer published line, so the judge sees an omission or a change of subject.
   The last kind is a matching artefact, not a translation error.
-- A first attempt that judged each caption on its own, with plain text matching, gave Korean
-  58%. That was caused by line splitting, so the probe now judges per published pair.
+- At least one Korean mismatch (the first unit) is a judge or matching artefact: the judge
+  flagged extra published text that belongs to the next caption, which its own rule says is
+  not a difference. Applied consistently, Korean would be about 17/19 (89%). Of the Korean
+  mismatches, one is a real but minor wording shift (a near-synonym verb).
+- The judge (gpt-oss:20b, one run per song) is noisy, so the numbers are indicative, not
+  precise.
+- A per-caption first attempt scored lower because of line-splitting differences; discarded.
 - Ollama sometimes fails a model load with a CUDA init error right after another model
   was unloaded. The probe waits and retries.
