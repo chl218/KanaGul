@@ -23,6 +23,23 @@ cutlet) ships only as source and is compiled during install.
   - `g2pk2` 0.0.3: not offline. It downloads the NLTK `cmudict` corpus on import and
     pip-installs `python-mecab-ko` the first time it is used.
 
+## Vocal separation
+
+- **Separator:** `demucs` 4.1.0 from PyPI (Meta's package; it resolves cleanly against
+  Python 3.13 and the CUDA torch 2.11 build, so no fork is needed). On Intel macOS the
+  lock falls back to demucs 4.0.1, because 4.1.0 needs numpy < 2 there; that platform is
+  not supported anyway.
+- Only the model code (`demucs.htdemucs`, `demucs.apply`) is used. `demucs.pretrained`
+  downloads from the internet and is never called. kanagul loads the pinned
+  `htdemucs` checkpoint (`955717e8-8726e21a.th`, SHA-256 checked) from the model store
+  with `torch.load(weights_only=True)`, allowlisting only `HTDemucs`, `fractions.Fraction`
+  (its `segment` argument) and the numpy scalar / float64 dtype entries that rebuild the
+  numbers in the checkpoint's saved metrics. It never uses `weights_only=False`.
+- Separation streams the input in 5-minute blocks (with 10 s of context each side), and
+  Demucs runs its own ~8 s chunks on the GPU, so memory does not grow with the length.
+  Measured on the RTX 4090 Laptop: about 550 MB peak VRAM, 30 s of audio in about 1 s, and a
+  1 h file in about 75 s with a host peak working set of about 2.9 GB.
+
 ## Translation quality notes
 
 `scripts/translation_probe.py <song.lrc> <bilingual.txt>` (dev-only) translates a sample

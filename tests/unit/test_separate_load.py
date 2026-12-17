@@ -1,0 +1,112 @@
+import math
+import subprocess
+import sys
+import wave
+from contextlib import suppress
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from kanagul.separate import VocalEnergy, blocks, load_demucs_safely
+
+RATE = 44100
+
+
+def _wav(path: Path, left, right=None, rate: int = RATE) -> Path:
+    right = left if right is None else right
+    pcm = np.stack([left, right], axis=1)
+    data = (np.clip(pcm, -1, 1) * 32767).astype("<i2").tobytes()
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(data)
+    return path
+
+
+def _sine(seconds: float, amp: float, rate: int = RATE):
+    t = np.arange(int(seconds * rate)) / rate
+    return amp * np.sin(2 * np.pi * 440 * t)
+
+
+def test_import_is_cheap():
+    code = (
+        "import sys, kanagul.separate; "
+        "print(sorted(m for m in ('torch', 'demucs', 'torchaudio', 'soundfile') if m in sys.modules))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
+
+
+def test_demucs_load_uses_weights_only(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(torch, "load", lambda *a, **kw: seen.update(kw) or {"klass": None, "args": (), "kwargs": {}, "state": {}})
+    with suppress(Exception): load_demucs_safely(tmp_path / "x.th")
+    assert seen.get("weights_only") is True
+
+
+def test_demucs_load_allowlists_only_expected_globals(monkeypatch, tmp_path):
+    from demucs.htdemucs import HTDemucs
+
+    allowed = []
+    real = torch.serialization.safe_globals
+
+    def spy(globs):
+        allowed.extend(globs)
+        return real(globs)
+
+    monkeypatch.setattr(torch.serialization, "safe_globals", spy)
+    monkeypatch.setattr(torch, "load", lambda *a, **kw: {"klass": None, "args": (), "kwargs": {}, "state": {}})
+    with pytest.raises(ValueError):
+        load_demucs_safely(tmp_path / "x.th")
+    objs = [g[0] if isinstance(g, tuple) else g for g in allowed]
+    assert HTDemucs in objs
+    # Only the model class and the plain data types this checkpoint stores.
+    assert all(getattr(o, "__module__", "").split(".")[0] in ("demucs", "fractions", "numpy") for o in objs)
+
+
+def test_demucs_load_rejects_non_model_class(monkeypatch, tmp_path):
+    from fractions import Fraction
+
+    monkeypatch.setattr(torch, "load", lambda *a, **kw: {"klass": Fraction, "args": (), "kwargs": {}, "state": {}})
+    with pytest.raises(ValueError, match="not a Demucs model"):
+        load_demucs_safely(tmp_path / "x.th")
+
+
+def test_blocks_cover_length_with_context():
+    out = blocks(length=25, block=10, context=3)
+    assert out == [(0, 13, 0, 10), (7, 23, 10, 20), (17, 25, 20, 25)]
+
+
+def test_blocks_short_input_is_one_block():
+    assert blocks(length=5, block=10, context=3) == [(0, 5, 0, 5)]
+    assert blocks(length=0, block=10, context=3) == []
+
+
+def test_energy_of_sine(tmp_path):
+    wav = _wav(tmp_path / "v.wav", _sine(2.0, 0.5))
+    e = VocalEnergy(wav)
+    assert e.db(0.0, 2.0) == pytest.approx(20 * math.log10(0.5 / math.sqrt(2)), abs=0.1)
+    assert e.db(0.5, 0.505) == pytest.approx(20 * math.log10(0.5 / math.sqrt(2)), abs=0.5)
+
+
+def test_energy_silence_and_empty_span(tmp_path):
+    sig = np.concatenate([_sine(1.0, 0.5), np.zeros(RATE)])
+    e = VocalEnergy(_wav(tmp_path / "v.wav", sig))
+    assert e.db(1.0, 2.0) == float("-inf")
+    assert e.db(0.5, 0.5) == float("-inf")
+    assert e.db(1.5, 1.0) == float("-inf")
+    assert e.db(0.0, 1.0) > -10
+
+
+def test_energy_spans_are_clamped_to_file(tmp_path):
+    e = VocalEnergy(_wav(tmp_path / "v.wav", _sine(2.0, 0.5)))
+    assert e.db(-5.0, 100.0) == pytest.approx(e.db(0.0, 2.0))
+    assert e.db(3.0, 4.0) == float("-inf")
+
+
+def test_energy_averages_channels(tmp_path):
+    e = VocalEnergy(_wav(tmp_path / "v.wav", _sine(1.0, 0.5), np.zeros(RATE)))
+    assert e.db(0.0, 1.0) == pytest.approx(20 * math.log10(0.25 / math.sqrt(2)), abs=0.1)
