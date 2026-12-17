@@ -7,7 +7,11 @@ authors = [
     { name = "chl218", email = "chaoli.cse@gmail.com" }
 ]
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "cutlet>=0.5.2",
+    "fugashi>=1.5.2",
+    "unidic-lite>=1.0.8",
+]
 
 [project.scripts]
 kanagul = "kanagul.cli:main"
