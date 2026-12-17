@@ -62,3 +62,12 @@ def test_wrap_text_lines_and_overflow():
 def test_native_limits():
     assert native_limits("en") == (MAX_CHARS_LATIN, MAX_LINES_NATIVE)
     assert native_limits("ja") == (MAX_CHARS_CJK, MAX_LINES_NATIVE)
+
+
+def test_wrapped_lines_stay_within_per_line_limit():
+    words = [w(" " + "a" * 13, 0, 0.3), w(" " + "b" * 14, 0.3, 0.6), w(" " + "c" * 2, 0.6, 0.9)]
+    caps = build_captions(words, "ko", "speech")
+    for c in caps:
+        lines = c.text.split("\n")
+        assert len(lines) <= MAX_LINES_NATIVE
+        assert all(len(line) <= MAX_CHARS_CJK for line in lines)

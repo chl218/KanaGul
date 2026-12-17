@@ -59,6 +59,12 @@ def _join(words: list[Word], lang: Lang) -> str:
     return " ".join(parts) if lang in ("en", "ko") else "".join(parts)
 
 
+def _fits(text: str, max_chars: int, max_lines: int) -> bool:
+    """True if the wrapped layout stays within both the line and line-count limits."""
+    lines = wrap_text(text, max_chars, max_lines).split("\n")
+    return len(lines) <= max_lines and all(len(line) <= max_chars for line in lines)
+
+
 def _ends_with_punct(word: Word) -> bool:
     t = word.text.strip()
     return bool(t) and t[-1] in BREAK_PUNCT
@@ -66,7 +72,6 @@ def _ends_with_punct(word: Word) -> bool:
 
 def build_captions(words: list[Word], lang: Lang, mode: Literal["speech", "music"]) -> list[Caption]:
     max_chars, max_lines = native_limits(lang)
-    max_len = max_chars * max_lines
     max_dur = MAX_CAPTION_MUSIC_S if mode == "music" else MAX_CAPTION_SPEECH_S
 
     groups: list[list[Word]] = []
@@ -79,7 +84,7 @@ def build_captions(words: list[Word], lang: Lang, mode: Literal["speech", "music
                 break
             overflow = (
                 word.end - cur[0].start > max_dur
-                or len(_join(cur + [word], lang)) > max_len
+                or not _fits(_join(cur + [word], lang), max_chars, max_lines)
             )
             if not overflow:
                 break
