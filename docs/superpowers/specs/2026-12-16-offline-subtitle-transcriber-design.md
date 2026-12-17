@@ -241,6 +241,14 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - **Style:** faithful meaning in plain, concise subtitle English. Not poetic rewriting, and not word-for-word literal. Each line's meaning stays inside its own caption, even when a sentence spans several captions.
 - **Repeated lines** (choruses) are translated once and reused, so identical lines always get identical English.
 - **Long inputs:** a batch that fails gets placeholders and the run continues. It never aborts the whole job.
+- **Song lyrics: keep the ambiguity the lyric intends** (decided with the user, 2026-12-17). These rules apply in song mode, and they go into the translation prompt:
+  - **Prefer openness to forced specificity.** Japanese, Korean and Chinese lyrics often drop the subject ("I", "you", "we") and plural markers so the line fits any listener. Don't add a subject or a number the line doesn't have.
+  - **Use context-neutral English where it sounds natural:** imperatives, fragments, "-ing" forms or passives ("Missing you", "Still waiting"), rather than inventing who does what.
+  - **Follow the song's arc when English needs a pronoun.** When the line can't work without one, choose the perspective (I / you / we) that fits the surrounding lines, and keep it the same through the whole song. The context lines in each batch carry this. Because choruses are translated once and reused, the chorus perspective is always consistent.
+  - **Don't over-explain wordplay or double meanings** (Japanese kakekotoba, Korean or Chinese puns). Pick the main emotional image that fits the line, and don't fit both meanings into one subtitle.
+  - **No gender that the lyric doesn't give.** Korean and Japanese lyrics rarely say he or she. Don't gender the love interest in English unless the lyric itself does, and prefer "you" or a neutral wording.
+  - **Speech level (Korean banmal / jondaetmal, Japanese casual / polite):** when a song shifts between casual and polite speech, reflect it in tone. Use more direct, intimate English for casual lines and softer, more formal English for polite ones. Don't add words to explain the shift.
+  - These rules sit under the existing style rule: faithful meaning, plain and concise. They don't permit poetic rewriting.
 
 ### Translation check (`--check`)
 - After translation, each source line goes to `gpt-oss:20b` with its English (in batches, with context). The model answers per line: does the meaning match, and if not, a short reason.
