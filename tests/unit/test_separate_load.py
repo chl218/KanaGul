@@ -143,3 +143,11 @@ def test_onsets_returns_seconds_in_order(tmp_path):
 def test_onsets_none_in_silence(tmp_path):
     e = VocalEnergy(_wav(tmp_path / "v.wav", np.zeros(RATE)))
     assert e.onsets(-35.0, 0.15, 0.05) == []
+
+
+def test_real_vocal_energy_is_callable_and_an_onset_source(tmp_path):
+    from kanagul.pipeline import OnsetSource
+
+    e = VocalEnergy(_wav(tmp_path / "v.wav", _bursts((0.5, 0.9), total=1.5)))
+    assert e(0.4, 1.0) == e.db(0.4, 1.0)  # apply_guard and the split call the object itself
+    assert isinstance(e, OnsetSource)

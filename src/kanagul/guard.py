@@ -1,7 +1,7 @@
 """Hallucination guard and lrc-over-silence flags, driven by vocal energy.
 
 Pure: `energy(start, end)` is any callable returning the vocal level of a span in
-dBFS (separate.VocalEnergy.db in the pipeline, a stub in tests).
+dBFS (a separate.VocalEnergy object, which is callable, in the pipeline; a stub in tests).
 """
 
 from collections.abc import Callable

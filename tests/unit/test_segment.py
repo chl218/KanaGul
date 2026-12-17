@@ -80,7 +80,7 @@ def test_single_stretched_word_is_capped_at_max_duration():
     assert caps[0].end == 18.0
 
 
-def _six(lang="en"):
+def _six():
     """Six 1 s words over [10, 16], no pauses."""
     return [w(f"w{i}", 10.0 + i, 11.0 + i) for i in range(6)]
 
@@ -91,7 +91,7 @@ def _groups(words, lang="en"):
 
 def test_group_words_matches_build_captions_grouping():
     words = _six()
-    assert [g for g in _groups(words)] == [words]
+    assert _groups(words) == [words]
     assert len(build_captions(words, "en", "music")) == 1
 
 
@@ -148,10 +148,19 @@ def test_cjk_pieces_are_joined_without_spaces():
 
 
 def test_latin_pieces_are_joined_with_spaces_and_wrapped():
-    words = [w("abcdefghij", 10.0 + i, 11.0 + i) for i in range(6)]
-    caps = split_at_onsets(_groups(words), [13.0], "en")
-    assert caps[0].text == "abcdefghij abcdefghij abcdefghij"[: len(caps[0].text)]
-    assert " " in caps[0].text.replace("\n", " ")
+    word = "abcdefghijklmnopqrstu"  # 21 chars: two of them with a space are 43, over the 42-char line limit
+    words = [w(word, 10.0 + i, 11.0 + i) for i in range(3)]
+    caps = split_at_onsets(_groups(words), [12.0], "en")
+    assert [c.text for c in caps] == [f"{word}\n{word}", word]
+
+
+def test_split_pieces_conserve_every_word_in_order():
+    for n, onsets in ((6, [12.0, 14.0]), (8, [11.2, 12.4, 13.1, 15.0, 16.9]), (5, [12.0, 12.0, 11.0, 99.0])):
+        words = [w(f"w{i}", 10.0 + i, 11.0 + i) for i in range(n)]
+        for caption_onsets in (onsets, sorted(onsets)):
+            caps = split_at_onsets(_groups(words), caption_onsets, "en")
+            assert " ".join(c.text.replace("\n", " ") for c in caps).split() == [x.text for x in words]
+            assert all(c.text for c in caps)
 
 
 def test_each_caption_is_cut_by_its_own_onsets_only():
