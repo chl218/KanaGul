@@ -115,12 +115,12 @@ def test_raw_cer_is_not_clamped_and_accuracy_is():
 
 def test_transcription_result_lrc_and_aligned_reference():
     hyp = ["abc", "abc", "def"]
-    lrc = ev.transcription_result(hyp, ["abc", "abc", "def"], 3, ["abc", "def"], "lrc")
+    lrc = ev.transcription_result(hyp, ["abc", "abc", "def"], 1.0, ["abc", "def"], "lrc")
     assert lrc.cer == 0.0 and lrc.accuracy == 1.0 and lrc.reliable
     assert lrc.txt_only_accuracy == pytest.approx(1 - 3 / 6)  # the .txt omits the repeat
-    aligned = ev.transcription_result(hyp, ["abc", "def"], 10, ["abc", "def"], "aligned")
+    aligned = ev.transcription_result(hyp, ["abc", "def"], 0.2, ["abc", "def"], "aligned")
     assert aligned.aligned_fraction == pytest.approx(0.2) and not aligned.reliable
-    ok = ev.transcription_result(hyp, ["abc", "abc", "def"], 3, ["abc", "def"], "aligned")
+    ok = ev.transcription_result(hyp, ["abc", "abc", "def"], 1.0, ["abc", "def"], "aligned")
     assert ok.reliable
 
 
@@ -224,18 +224,50 @@ def test_unjudged_items_leave_every_denominator():
     assert r.same_emotion_pct == 1.0 and r.literal_f1 is not None
 
 
-def test_a_caption_counts_for_one_unit_only_when_it_starts_in_it():
-    units = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(4.0, 8.0, "r2", "s")]
+def test_aligned_fraction_counts_lrc_lines_not_merged_fragments():
+    lrc = ["annyeong ha", "seyo", "gidarilge"]
+    pub = ["annyeong haseyo", "gidarilge"]
+    spans = ev.align_lines(lrc, pub)
+    assert spans == [(0,), (0,), (1,)]
+    reference = ev.expand_reference(spans, pub)
+    assert len(reference) == 2  # the fragments merge into one published line
+    fraction = sum(sp is not None for sp in spans) / len(spans)
+    assert fraction == 1.0
+    res = ev.transcription_result(["annyeonghaseyo", "gidarilge"], reference, fraction, pub, "aligned")
+    assert res.aligned_fraction == 1.0 and res.reliable and res.cer == 0.0
+
+
+def test_caption_goes_to_the_unit_with_the_nearest_start_within_the_lead():
+    units = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(4.0, 8.0, "r2", "s"), ev.EnglishUnit(20.0, 24.0, "r3", "s")]
     caps = [
-        Caption(0.0, 7.0, "long"),         # lingers into unit 2 but starts in unit 1
-        Caption(3.95, 8.0, "early"),       # 0.05 s before unit 2: owned by unit 2, not both
-        Caption(3.8, 5.0, "too early"),    # 0.2 s before unit 2: belongs to unit 1
+        Caption(0.0, 7.0, "long"),        # starts in unit 1 only
+        Caption(3.95, 8.0, "early"),      # inside unit 1's span and 0.05 s before unit 2: nearest start wins
+        Caption(3.6, 5.0, "early2"),      # 0.4 s before unit 2 (within the 0.5 s lead), 3.6 s after unit 1
+        Caption(19.6, 21.0, "lead"),      # 0.4 s before unit 3
+        Caption(10.0, 12.0, "orphan"),    # in no unit
+        Caption(19.4, 21.0, "toolate"),   # 0.6 s before unit 3: outside the lead
     ]
-    owned = ev.assign_captions(units, caps)
-    assert [[c.text for c in o] for o in owned] == [["long", "too early"], ["early"]]
-    # a lingering caption alone does not give the next unit a caption
-    r = ev.translation_accuracy(units, [Caption(0.0, 7.0, "ok long")], _fake_judge)
-    assert r.missing_units == 1 and r.total == 2
+    owned, unowned = ev.assign_captions(units, caps)
+    assert [[c.text for c in o] for o in owned] == [["long"], ["early", "early2"], ["lead"]]
+    assert unowned == 2
+    assert ev.OWNERSHIP_LEAD_S == 0.5
+
+
+def test_caption_equidistant_between_two_units_goes_to_the_later_one():
+    units = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(4.0, 8.0, "r2", "s")]
+    owned, _ = ev.assign_captions(units, [Caption(2.0, 3.0, "mid")])
+    assert [[c.text for c in o] for o in owned] == [["mid"], []]  # 2.0 is inside unit 1 only (unit 2 starts 4.0, lead 0.5)
+    owned, _ = ev.assign_captions(units, [Caption(3.7, 5.0, "x")])
+    assert [[c.text for c in o] for o in owned] == [[], ["x"]]
+    tie = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(0.4, 8.0, "r2", "s")]
+    owned, _ = ev.assign_captions(tie, [Caption(0.2, 5.0, "t")])
+    assert [[c.text for c in o] for o in owned] == [[], ["t"]]
+
+
+def test_a_lingering_caption_does_not_give_the_next_unit_a_caption_and_orphans_are_counted():
+    units = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(6.0, 10.0, "r2", "s")]
+    r = ev.translation_accuracy(units, [Caption(0.0, 7.0, "ok long"), Caption(12.0, 14.0, "ok stray")], _fake_judge)
+    assert r.missing_units == 1 and r.total == 2 and r.unowned_captions == 1
 
 
 def test_literal_f1_is_report_only_and_token_based():

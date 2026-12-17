@@ -36,7 +36,7 @@ JUDGE_BATCH = 5
 ALIGN_MIN_RATIO = 0.7  # romanization similarity for a fuzzy line alignment
 ALIGN_RELIABLE = 0.9  # share of .lrc lines that must align for a reference to count
 PLACEMENT_MIN = 0.8  # share of .lrc lines that must be placed for the translation to count
-CAPTION_LEAD_S = 0.1  # a caption may start this long before the unit it translates
+OWNERSHIP_LEAD_S = 0.5  # a caption may start this long before the unit it translates and still belong to it
 _EPS = 1e-6
 
 
@@ -237,12 +237,13 @@ class TranscriptionResult:
 def transcription_result(
     hypothesis: Sequence[str],
     reference: Sequence[str],
-    lrc_lines: int,
+    aligned_fraction: float,
     txt_native: Sequence[str],
     kind: str,
     convert: Callable[[str], str] | None = None,
 ) -> TranscriptionResult:
-    fraction = 1.0 if kind == "lrc" else (min(1.0, len(reference) / lrc_lines) if lrc_lines else 0.0)
+    """`aligned_fraction` is the share of .lrc lines that were placed (ignored for kind "lrc": 1.0)."""
+    fraction = 1.0 if kind == "lrc" else aligned_fraction
     return TranscriptionResult(
         transcription_cer(hypothesis, reference, convert), fraction,
         transcription_accuracy(hypothesis, txt_native, convert), kind,
@@ -359,7 +360,8 @@ class TranslationResult:
     imagery_lines: int
     imagery_kept: int
     failed_units: int  # units whose output holds a [translation failed] caption
-    missing_units: int  # units with no caption starting in them
+    missing_units: int  # units with no caption starting in them (or within 0.5 s before)
+    unowned_captions: int = 0  # captions that start in no unit's span (or its 0.5 s lead)
     unjudged: int = 0  # judge never gave a usable answer: left out of every denominator
     literal_f1: float | None = None  # report only
 
@@ -396,15 +398,23 @@ def word_f1(ours: str, reference: str) -> float:
     return 2 * p * r / (p + r)
 
 
-def assign_captions(units: Sequence[EnglishUnit], captions: Sequence[Caption]) -> list[list[Caption]]:
-    """Captions per unit. A caption counts for a unit only when its start lies in [unit.start - 0.1, unit.end);
-    a caption that fits two units goes to the later one, so no caption is joined into two."""
+def assign_captions(
+    units: Sequence[EnglishUnit], captions: Sequence[Caption]
+) -> tuple[list[list[Caption]], int]:
+    """Captions per unit, and how many captions no unit owns.
+
+    A caption is a candidate for a unit when its start lies in [unit.start - 0.5, unit.end); of the candidates
+    it goes to the unit whose start is nearest, ties to the later unit. So no caption is joined into two units.
+    """
     out: list[list[Caption]] = [[] for _ in units]
+    unowned = 0
     for c in captions:
-        owners = [i for i, u in enumerate(units) if u.start - CAPTION_LEAD_S - _EPS <= c.start < u.end - _EPS]
-        if owners:
-            out[max(owners, key=lambda i: units[i].start)].append(c)
-    return out
+        cands = [i for i, u in enumerate(units) if u.start - OWNERSHIP_LEAD_S - _EPS <= c.start < u.end - _EPS]
+        if not cands:
+            unowned += 1
+            continue
+        out[min(cands, key=lambda i: (abs(units[i].start - c.start), -units[i].start))].append(c)
+    return out, unowned
 
 
 def translation_accuracy(
@@ -418,7 +428,7 @@ def translation_accuracy(
     has no caption, is all-bad without asking the judge (imagery excluded: unknown). A unit the judge could not
     answer (None) is dropped from every denominator and counted in `unjudged`.
     """
-    owned = assign_captions(units, captions)
+    owned, unowned = assign_captions(units, captions)
     pending: list[tuple[str, str, str]] = []
     failed = missing = 0
     for u, caps in zip(units, owned):
@@ -442,6 +452,7 @@ def translation_accuracy(
         imagery_kept=sum(v.imagery_kept for v in img),
         failed_units=failed,
         missing_units=missing,
+        unowned_captions=unowned,
         unjudged=unjudged,
         literal_f1=statistics.fmean(f1s) if f1s else None,
     )
@@ -699,7 +710,7 @@ def format_result(r: SongResult) -> str:
         f"natural {_pct(tr.natural_pct)} (target 100 %), readable <= 20 cps {_pct(r.readable)} (target 100 %)",
         f"    literal word F1 {_pct(tr.literal_f1)} (report only, expected {lo * 100:.0f}-{hi * 100:.0f} %); "
         f"[translation failed] captions {r.failed_captions}, units with one {tr.failed_units}, "
-        f"units with no caption {tr.missing_units}; translation retried {r.retried}; "
+        f"units with no caption {tr.missing_units}, captions owned by no unit {tr.unowned_captions}; translation retried {r.retried}; "
         f"judge invalid replies {r.judge.invalid_replies}, server retries {r.judge.server_retries}",
         f"  romanization {_pct(r.roman)} (report only)",
         f"  timing: cues < 1.0 s {len(t.short)}: " + (", ".join(f"{fmt_time(s)} ({d:.2f} s)" for s, d in t.short) or "none"),
@@ -825,7 +836,7 @@ def run_song(
         reference, kind = expand_reference(spans, refs.native), "aligned"
     else:
         reference, kind = refs.texts, "lrc"
-    transcription = transcription_result(hyp, reference, len(refs.texts), refs.native, kind, convert)
+    transcription = transcription_result(hyp, reference, (sum(sp is not None for sp in spans) / len(spans) if spans else 0.0), refs.native, kind, convert)
     units, unplaced = english_units(spans, ref_spans, refs.english, refs.native)
     stats = JudgeStats()
     try:
