@@ -81,3 +81,29 @@ def test_two_line_latin_only_group_has_no_translation():
     r = parse_lrc("[00:01.00]hello there\n[00:01.00]hello again\n", 9.0)
     assert [(l.text, l.roman, l.translation) for l in r.lines] == [("hello there", None, None)]
     assert len(r.warnings) == 1 and "1" in r.warnings[0]
+
+
+def test_break_just_after_lyric_does_not_end_it():
+    r = parse_lrc("[00:10.00]一\n[00:10.20]\n[00:20.00]二\n", 40.0)
+    assert [(l.start, l.end) for l in r.lines] == [(10.0, 18.0), (20.0, 28.0)]
+
+
+def test_break_listed_before_lyric_out_of_order_does_not_end_it():
+    r = parse_lrc("[00:10.24]\n[00:10.02]一\n[00:14.00]二\n", 40.0)
+    assert [(l.start, l.end) for l in r.lines] == [(10.02, 14.0), (14.0, 22.0)]
+
+
+def test_break_three_seconds_after_lyric_still_ends_it():
+    r = parse_lrc("[00:10.00]一\n[00:13.00]\n[00:30.00]二\n", 60.0)
+    assert r.lines[0].end == 13.0
+
+
+def test_short_caption_is_extended_to_min_without_overlap():
+    r = parse_lrc("[00:10.00]一\n[00:10.40]二\n[00:12.00]三\n[00:20.00]四\n", 60.0)
+    assert r.lines[0].end == 10.4  # next caption starts sooner than 1.0 s later
+    assert r.lines[1].end == 12.0
+
+
+def test_short_caption_extended_up_to_one_second():
+    r = parse_lrc("[00:10.00]一\n[00:10.30]\n[00:10.90]\n[00:30.00]二\n", 60.0)
+    assert r.lines[0].end == 11.0

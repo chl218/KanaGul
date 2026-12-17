@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass, field
 
-from kanagul.config import MAX_CAPTION_MUSIC_S
+from kanagul.config import LRC_BREAK_MERGE_S, MAX_CAPTION_MUSIC_S, MIN_CAPTION_S
 from kanagul.models import Flag, FlagReason, TrackKind
 from kanagul.scripts import is_latin_only
 
@@ -78,11 +78,15 @@ def parse_lrc(text: str, audio_duration: float | None) -> LrcResult:
             entries.append((max(0.0, _seconds(m) - offset), body))
     entries.sort(key=lambda e: e[0])  # stable: keeps file order within a timestamp
 
-    boundaries = sorted({t for t, _ in entries})
     groups: dict[float, list[str]] = {}
     for t, body in entries:
         if body:
             groups.setdefault(t, []).append(body)
+    # An empty break right next to a lyric start (either side) cannot end that lyric.
+    boundaries = sorted(
+        {t for t, body in entries
+         if body or not any(abs(t - g) <= LRC_BREAK_MERGE_S for g in groups)}
+    )
 
     lines: list[LrcLine] = []
     flags: list[Flag] = []
@@ -100,4 +104,10 @@ def parse_lrc(text: str, audio_duration: float | None) -> LrcResult:
             end = min(end, audio_duration)
         line.end = end
         lines.append(line)
+    for i, line in enumerate(lines):
+        if line.end - line.start < MIN_CAPTION_S:
+            limit = lines[i + 1].start if i + 1 < len(lines) else line.start + MIN_CAPTION_S
+            if audio_duration is not None:
+                limit = min(limit, audio_duration)
+            line.end = max(line.end, min(line.start + MIN_CAPTION_S, limit))
     return LrcResult(lines, flags, warnings)
