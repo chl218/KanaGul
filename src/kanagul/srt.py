@@ -1,6 +1,7 @@
 """SRT rendering and writing."""
 
 import math
+import re
 from pathlib import Path
 
 from kanagul.models import Caption
@@ -28,6 +29,29 @@ def render_srt(captions: list[Caption]) -> str:
     return "".join(blocks)
 
 
-def write_srt(path: Path, captions: list[Caption]) -> None:
-    """Write captions to `path` as UTF-8 without BOM, keeping CRLF bytes as rendered."""
+def write_srt(path: Path, captions: list[Caption], offset_s: float = 0.0) -> None:
+    """Write captions to `path` as UTF-8 without BOM, keeping CRLF bytes as rendered.
+
+    `offset_s` is added to every time at write time only (a Resolve timeline starts at 01:00:00).
+    """
+    if offset_s:
+        captions = [Caption(c.start + offset_s, c.end + offset_s, c.text) for c in captions]
     path.write_text(render_srt(captions), encoding="utf-8", newline="")
+
+
+_TIMELINE_START = re.compile(r"(\d{1,2}):([0-5]\d):([0-5]\d)(?:\.(\d{1,3}))?")
+
+
+def parse_timeline_start(text: str) -> float:
+    """Parse `HH:MM:SS[.mmm]` or `0` to seconds. Frame timecodes (HH:MM:SS:FF) are refused:
+    the frame rate is unknown, so the user must give seconds instead."""
+    value = text.strip()
+    if value == "0":
+        return 0.0
+    if re.fullmatch(r"\d{1,2}:\d{2}:\d{2}[:;]\d{2}", value):
+        raise ValueError(f"'{text}' has a frame count and kanagul does not know the frame rate; give seconds, as HH:MM:SS or HH:MM:SS.mmm")
+    m = _TIMELINE_START.fullmatch(value)
+    if m is None:
+        raise ValueError(f"'{text}' is not HH:MM:SS, HH:MM:SS.mmm or 0")
+    frac = m.group(4)
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + (int(frac) / 10 ** len(frac) if frac else 0.0)

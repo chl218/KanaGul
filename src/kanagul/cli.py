@@ -18,10 +18,11 @@ from urllib.parse import urlparse
 import httpx
 
 from kanagul import __version__, model_store
-from kanagul.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, DEFAULT_OLLAMA_URL, DEFAULT_WHISPER
+from kanagul.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, DEFAULT_OLLAMA_URL, DEFAULT_TIMELINE_START, DEFAULT_WHISPER
 from kanagul.ollama_client import OllamaUnavailable
 from kanagul.progress import Ui
 from kanagul.sources import InputError, expand_inputs, find_sidecars
+from kanagul.srt import parse_timeline_start
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
 _SETUP_HINT = "run 'kanagul setup'"
@@ -84,6 +85,8 @@ def _run_parser() -> argparse.ArgumentParser:
     p.add_argument("--ollama-url", metavar="URL", default=DEFAULT_OLLAMA_URL, help="default %(default)s")
     p.add_argument("--whisper-model", metavar="NAME", default=DEFAULT_WHISPER, help="default %(default)s")
     p.add_argument("--overwrite", action="store_true", help="replace existing outputs (otherwise skip that input)")
+    p.add_argument("--timeline-start", metavar="TIMECODE", default=DEFAULT_TIMELINE_START,
+                   help="Resolve timeline start added to every SRT time, HH:MM:SS[.mmm] or 0 (default %(default)s)")
     p.add_argument("--quiet", action="store_true", help="hide progress bars; keep warnings and errors")
     return p
 
@@ -224,6 +227,10 @@ def _run(argv: list[str]) -> int:
     if f"{_WHISPER_MANIFEST_PREFIX}{args.whisper_model}" not in model_store.MANIFESTS:
         known = ", ".join(n[len(_WHISPER_MANIFEST_PREFIX):] for n in model_store.MANIFESTS if n.startswith(_WHISPER_MANIFEST_PREFIX))
         raise UsageError(f"unknown --whisper-model '{args.whisper_model}' (available: {known})")
+    try:
+        timeline_start = parse_timeline_start(args.timeline_start)
+    except ValueError as e:
+        raise UsageError(f"--timeline-start: {e}") from e
     explicit = [(flag, getattr(args, dest)) for flag, dest in (("--lyrics", "lyrics"), ("--translation", "translation"), ("--roman", "roman"))]
     explicit = [(flag, Path(v)) for flag, v in explicit if v]
     for flag, path in explicit:
@@ -278,6 +285,7 @@ def _run(argv: list[str]) -> int:
         whisper_model=args.whisper_model,
         overwrite=args.overwrite,
         quiet=args.quiet,
+        timeline_start_s=timeline_start,
     )
     ui = Ui(quiet=args.quiet)
     started = time.monotonic()

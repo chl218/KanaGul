@@ -709,3 +709,25 @@ def test_no_reference_when_no_pair_source_exists(tmp_path):
     assert res.sources[TrackKind.EN] == "generated"
     assert all("Published translation" not in c for c in rig.ollama.translate_calls)
     assert "translation reference" not in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+
+
+def _first_times(path: Path):
+    return [b[1].split(" --> ")[0] for b in srt_blocks(path)]
+
+
+def test_default_timeline_offset_applies_to_every_srt_not_the_report(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    Rig().run([m], timeline_start_s=3600.0)
+    for suffix in ("ja", "ja-romaji", "ja-en"):
+        assert _first_times(tmp_path / f"song.{suffix}.srt")[:2] == ["01:00:00,000", "01:00:10,000"]
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert "offset by 01:00:00 for the Resolve timeline" in report
+
+
+def test_zero_timeline_start_gives_zero_based_srts_and_no_note(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    Rig().run([m], timeline_start_s=0.0)
+    assert _first_times(tmp_path / "song.ja.srt")[:2] == ["00:00:00,000", "00:00:10,000"]
+    assert "offset by" not in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")

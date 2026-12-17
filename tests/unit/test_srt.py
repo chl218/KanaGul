@@ -17,3 +17,29 @@ def test_write_srt_utf8_no_bom(tmp_path):
     write_srt(p, [Caption(0, 1, "東京")])
     data = p.read_bytes()
     assert not data.startswith(b"\xef\xbb\xbf") and "東京".encode() in data
+
+
+def test_format_timestamp_past_one_hour():
+    assert format_timestamp(3600 + 8.2) == "01:00:08,200"
+
+
+def test_write_srt_offset_applies_at_write_time(tmp_path):
+    caps = [Caption(8.2, 9.5, "a")]
+    p = tmp_path / "x.srt"
+    write_srt(p, caps, 3600.0)
+    assert "01:00:08,200 --> 01:00:09,500" in p.read_bytes().decode("utf-8")
+    assert caps[0].start == 8.2  # the captions themselves are untouched
+
+
+def test_parse_timeline_start():
+    from kanagul.srt import parse_timeline_start
+
+    assert parse_timeline_start("01:00:00") == 3600.0
+    assert parse_timeline_start("0") == 0.0
+    assert parse_timeline_start("00:00:10.5") == 10.5
+    for bad in ("01:00:00:00", "01:00:00;12", "abc", "1:99:00", "-5", ""):
+        try:
+            parse_timeline_start(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)

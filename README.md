@@ -97,11 +97,14 @@ Notes:
 
 ## Importing into DaVinci Resolve
 
-1. Create or open the timeline. Resolve timelines start at 01:00:00:00 and SRT times start at
-   zero; Resolve places an imported SRT at the timeline start, so the captions should begin in
-   sync with the first frame. (Not yet confirmed on Resolve 21.2.)
-2. Import each SRT as its own subtitle track (File > Import > Subtitle, or drag it onto the
-   timeline), so the native, romanized and English lines can be styled and toggled separately.
+1. A Resolve timeline starts at 01:00:00:00, so kanagul adds `--timeline-start` (default
+   `01:00:00`) to every SRT time; the report's times stay relative to the audio. If your timeline
+   starts elsewhere, pass the matching `HH:MM:SS[.mmm]`; `--timeline-start 0` writes zero-based
+   SRTs. Frame timecodes (`HH:MM:SS:FF`) are refused because the frame rate is unknown: give
+   seconds instead.
+2. Import each SRT into the Media Pool (File > Import > Media), then right-click it and choose
+   "Insert Selected Subtitles to Timeline Using Timecode". Do this once per SRT so the native,
+   romanized and English lines are separate tracks that can be styled and toggled separately.
 3. In each track's subtitle style choose a font that covers CJK (for example Yu Gothic, Malgun
    Gothic or Microsoft JhengHei); the default font shows boxes instead of Japanese or Korean.
 

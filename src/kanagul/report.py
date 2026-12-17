@@ -30,6 +30,7 @@ def write_report(
     captions_by_track: dict[TrackKind, list[Caption]],
     warnings: list[str],
     reference: str | None = None,
+    srt_offset: str | None = None,
 ) -> None:
     lines = [
         f"kanagul report: {media_name}",
@@ -40,6 +41,8 @@ def write_report(
     ]
     if reference:
         lines.insert(4, f"translation reference: {reference}")
+    if srt_offset:
+        lines.insert(1, f"Times below are relative to the audio; the SRTs are offset by {srt_offset} for the Resolve timeline.")
     lines.append("")
     if warnings:
         lines.append("Warnings:")

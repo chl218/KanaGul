@@ -381,3 +381,21 @@ def test_energy_factory_returns_a_callable_over_time_spans(monkeypatch):
     monkeypatch.setattr(separate, "VocalEnergy", FakeEnergy)
     energy = cli._build_engines("http://localhost:11434").energy_factory(Path("vocals.wav"))
     assert energy(1.0, 2.0) == -12.5  # the pipeline and guard call energy(start, end)
+
+
+def test_timeline_start_defaults_to_one_hour(env):
+    cli.main([str(env["media"])])
+    assert env["runs"][0][1].timeline_start_s == 3600.0
+
+
+def test_timeline_start_zero_and_custom(env):
+    cli.main([str(env["media"]), "--timeline-start", "0"])
+    cli.main([str(env["media"]), "--timeline-start", "00:00:10.5"])
+    assert [r[1].timeline_start_s for r in env["runs"]] == [0.0, 10.5]
+
+
+@pytest.mark.parametrize("bad", ["01:00:00:00", "soon", "25:61:00"])
+def test_bad_timeline_start_is_usage_error(env, capsys, bad):
+    assert cli.main([str(env["media"]), "--timeline-start", bad]) == 2
+    assert "--timeline-start" in capsys.readouterr().err
+    assert env["runs"] == []

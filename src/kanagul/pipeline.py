@@ -37,7 +37,7 @@ from kanagul.scripts import detect_text_language
 from kanagul.segment import build_captions, native_limits, wrap_text
 from kanagul.sources import find_sibling_text, find_sidecars, read_lines, split_bilingual_txt, split_trilingual_txt
 from kanagul.sources import pair_published
-from kanagul.srt import write_srt
+from kanagul.srt import format_timestamp, write_srt
 from kanagul.report import write_report
 from kanagul.transcribe import AlignedLine, Transcript, fill_unplaced, normalize_for_match
 from kanagul.translate import translate_captions
@@ -124,6 +124,7 @@ class RunOptions:
     whisper_model: str = "large-v3"
     overwrite: bool = False
     quiet: bool = False
+    timeline_start_s: float = 3600.0  # added to SRT times at write time only
 
 
 @dataclass
@@ -594,7 +595,7 @@ def _stage_native(job: FileJob, rt: _Runtime) -> None:
     else:
         job.lang = _transcribed_captions(job, rt)
     job.out_dir.mkdir(parents=True, exist_ok=True)
-    write_srt(job.srt_path(TrackKind.NATIVE, rt.opts), job.native)
+    write_srt(job.srt_path(TrackKind.NATIVE, rt.opts), job.native, rt.opts.timeline_start_s)
 
 
 def _published_for(job: FileJob, rt: _Runtime, pub: _Published | None, track: TrackKind) -> list[str | None] | None:
@@ -638,7 +639,7 @@ def _stage_roman(job: FileJob, rt: _Runtime) -> None:
     job.roman = _derived(job, texts)
     used = pub is not None and job.pub_roman is not None and any(pub)
     job.sources[TrackKind.ROMAN] = job.pub_roman.source if used else "generated"  # type: ignore[union-attr]
-    write_srt(job.srt_path(TrackKind.ROMAN, rt.opts), job.roman)
+    write_srt(job.srt_path(TrackKind.ROMAN, rt.opts), job.roman, rt.opts.timeline_start_s)
 
 
 def _stage_english(job: FileJob, rt: _Runtime) -> None:
@@ -667,7 +668,7 @@ def _stage_english(job: FileJob, rt: _Runtime) -> None:
         job.sources[TrackKind.EN] = job.pub_en.source if any_published else "generated"  # type: ignore[union-attr]
     job.en_plain = texts
     job.en = _derived(job, texts)
-    write_srt(job.srt_path(TrackKind.EN, rt.opts), job.en)
+    write_srt(job.srt_path(TrackKind.EN, rt.opts), job.en, rt.opts.timeline_start_s)
 
 
 def _stage_check(job: FileJob, rt: _Runtime) -> None:
@@ -701,6 +702,7 @@ def _write_report(job: FileJob, opts: RunOptions) -> None:
     write_report(
         path, media_name=job.media.name, lang=job.lang, sources=job.sources, models=models,
         flags=job.flags, captions_by_track=by_track, warnings=job.warnings,
+        srt_offset=format_timestamp(opts.timeline_start_s)[:8] if opts.timeline_start_s else None,
         reference=(
             f"{job.reference_name} ({len(job.reference)} pairs)"
             if job.reference and job.en and not all(job.en_published) else None
