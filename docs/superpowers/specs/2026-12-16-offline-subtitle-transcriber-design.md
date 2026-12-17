@@ -189,7 +189,7 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - **Gap between cues:** at least **2 frames** between one caption's end and the next caption's start, taken as **0.084 s** (2 frames at 24 fps, which is also at least 2 frames at 30 and 60 fps). The frame rate isn't known, because kanagul only sees audio.
 - **Priority when they conflict:** never late > gap > minimum duration > linger > lead. The previous caption's end is pulled back to make room. The next caption's start is never pushed later.
 - **Shot changes:** not applied. kanagul only sees the audio of a finished export and can't detect cuts. Snapping to cuts is left to the editor in Resolve.
-- **Accuracy target:** at least **98 %** of reference lines start inside the window above, measured against the reference timelines (see Testing).
+- **Accuracy target:** at least **98 %** of reference lines start inside the window, measured against the reference timelines (see Testing). The accuracy test measures with a wider window, **0.3 s early to 0.2 s late**, as a tolerance for hand-timed `.lrc` files (user decision, 2026-12-17). The output rule above is unchanged: 0.05 s lead, never late, at most 0.1 s early.
 
 ### Song mode (`--music`)
 - Pipeline: extract audio → Demucs separates the vocals (on the GPU) → Whisper transcribes **the vocals stem** with VAD **off** (or aligns lyrics, see below) → captions. Whisper decodes the vocals without conditioning on its previous text (`condition_on_previous_text=False`): with it on, a song's repeated lines make Whisper skip most of the lyrics (user decision, 2026-12-17). Speech mode keeps Whisper's default.
@@ -347,6 +347,7 @@ None of the tools has had a formal security audit. These rules keep the exposure
   - Translation: reply validation and fallback, chorus reuse, and English lines passed through, all with fake Ollama responses.
   - `--check` result parsing, report contents and ordering, the hallucination guard on synthetic silence, and the batch failure path (one bad file, the rest succeed, non-zero exit).
   - `pip-audit` clean.
+- **Reference timing in the accuracy evaluation** (user decision, 2026-12-17): each song's reference `.lrc` is corrected by its measured offset (corrected time = `.lrc` time + offset; the per-song values are in `evaluate.py`, from the Task 24 diagnosis) when the evaluation reads it. The sample files are not edited.
 - **End-to-end on songs:** one Japanese, Korean or Chinese song run three ways: transcribed with `--music`, with plain lyrics, and with an `.lrc`. Check that the captions land on the sung lines in Resolve.
 - **End-to-end on long input:** one 1 hr+ video audio file. It must finish, keep the progress display moving, and keep tracks matched.
 - **End-to-end batch:** a folder of several songs with mixed matching files. The summary table must be right.

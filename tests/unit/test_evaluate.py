@@ -21,7 +21,7 @@ def test_module_imports_nothing_heavy_at_top_level():
 
 
 def test_constants():
-    assert ev.ONSET_EARLY_S == 0.1 and ev.ACCURACY_TARGET == 0.98
+    assert ev.ONSET_EARLY_S == 0.3 and ev.ONSET_LATE_S == 0.2 and ev.ACCURACY_TARGET == 0.98
 
 
 def test_sung_spans_cap_at_eight_seconds_or_next_start():
@@ -40,20 +40,19 @@ def test_time_formats():
 
 
 def test_onset_window_edges():
-    refs = [10.0, 20.0, 30.0, 40.0, 50.0]
-    caps = [10.0, 19.9, 30.001, 39.85, 50.5]  # exact, exactly 0.1 early, 1 ms late, 0.15 early, late
+    refs = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0]
+    caps = [10.0, 19.75, 30.15, 39.65, 50.25, 59.7]  # exact, 0.25 early, 0.15 late, 0.35 early, 0.25 late, 0.3 early
     r = ev.onset_accuracy(refs, caps)
-    assert r.total == 5 and r.hits == 2
-    assert r.pct == pytest.approx(0.4)
-    assert [round(e, 3) for _, e in r.late] == [0.001, 0.5]
-    assert [t for t, _ in r.late] == [30.0, 50.0]
-    assert [round(e, 3) for _, e in r.too_early] == [-0.15]
+    assert r.total == 6 and r.hits == 4
+    assert r.pct == pytest.approx(4 / 6)
+    assert [t for t, _ in r.late] == [50.0] and [round(e, 3) for _, e in r.late] == [0.25]
+    assert [t for t, _ in r.too_early] == [40.0] and [round(e, 3) for _, e in r.too_early] == [-0.35]
 
 
 def test_onset_uses_the_caption_nearest_to_the_window():
-    r = ev.onset_accuracy([10.0], [9.6, 10.2])  # 0.3 early vs 0.2 late: the late one is nearer
-    assert r.hits == 0 and r.late == [(10.0, pytest.approx(0.2))]
-    r = ev.onset_accuracy([10.0], [9.6, 9.95, 10.2])  # one inside the window beats the others
+    r = ev.onset_accuracy([10.0], [9.6, 10.25])  # 0.4 early vs 0.25 late: the late one is nearer
+    assert r.hits == 0 and r.late == [(10.0, pytest.approx(0.25))]
+    r = ev.onset_accuracy([10.0], [9.6, 9.95, 10.25])  # one inside the window beats the others
     assert r.hits == 1 and r.errors == [pytest.approx(-0.05)]
 
 
@@ -520,7 +519,7 @@ def _fake_samples(tmp_path):
     return samples
 
 
-def _run(tmp_path, monkeypatch, keep):
+def _run(tmp_path, monkeypatch, keep, offset=0.0):
     from kanagul import cli
     from kanagul.srt import render_srt
 
@@ -537,7 +536,7 @@ def _run(tmp_path, monkeypatch, keep):
         return 0
 
     monkeypatch.setattr(cli, "main", fake_main)
-    spec = ev.SongSpec("song", "ja", "ja-romaji")
+    spec = ev.SongSpec("song", "ja", "ja-romaji", ref_offset_s=offset)
     work = tmp_path / "work"
     res = ev.run_song(spec, _fake_samples(tmp_path), work, _AutoClient(), keep=keep)
     return res, work
@@ -564,3 +563,28 @@ def test_english_captions_take_the_native_text_that_starts_nearest():
 
 def test_the_report_says_translation_is_paired_by_text():
     assert "paired with reference lines by text" in ev.format_result(_result())
+
+
+def test_song_spec_offset_defaults_to_zero_and_songs_use_the_measured_values():
+    assert ev.SongSpec("s", "ja", "ja-romaji").ref_offset_s == 0.0
+    offsets = {sp.stem: sp.ref_offset_s for sp in ev.SONGS}
+    assert offsets == {
+        "BIGBANG.-.Blue": 0.40,
+        "Utada.Hikaru.-.First.Love": 0.0,
+        "Jacky.Cheung.-.Li.Xiang.Lan": -0.18,
+        "Linda.Wong.-.Bie.Wen.Wo.Shi.Shui": -1.16,
+    }
+
+
+def test_load_references_shifts_every_reference_time_by_the_offset(tmp_path):
+    samples = _fake_samples(tmp_path)
+    assert ev.load_references(samples, "song", "ja").starts == [1.0, 5.0]
+    assert ev.load_references(samples, "song", "ja", -1.0).starts == pytest.approx([0.0, 4.0])
+
+
+def test_run_song_scores_against_the_shifted_reference(tmp_path, monkeypatch):
+    res, _ = _run(tmp_path, monkeypatch, keep=False, offset=-1.0)  # reference 0.0 and 4.0; captions 0.95 and 4.95
+    assert res.onset.hits == 0 and res.ref_offset_s == -1.0
+    assert [round(e, 2) for _, e in res.onset.late] == [0.95, 0.95]
+    text = ev.format_result(res)
+    assert "reference offset -1.00 s" in text and "-0.3 s to +0.2 s" in text

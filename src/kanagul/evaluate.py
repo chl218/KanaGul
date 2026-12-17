@@ -19,11 +19,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kanagul.config import MAX_CAPTION_MUSIC_S, MAX_EARLY_S, MIN_CAPTION_S, MIN_GAP_S, TRANSLATION_FAILED
+from kanagul.config import MAX_CAPTION_MUSIC_S, MIN_CAPTION_S, MIN_GAP_S, TRANSLATION_FAILED
 from kanagul.models import Caption
 
 ACCURACY_TARGET = 0.98  # onset, coverage and transcription
-ONSET_EARLY_S = MAX_EARLY_S  # a caption may start up to 0.1 s early, never late (spec: Timing rules)
+# Onset window: a caption starts in-window when ref - 0.3 s <= start <= ref + 0.2 s. This is the test tolerance for
+# hand-timed references, user decision 2026-12-17; the output rule (0.05 s lead, never late) is unchanged.
+ONSET_EARLY_S = 0.3
+ONSET_LATE_S = 0.2
 SAME_EMOTION_TARGET = 0.95
 IMAGERY_TARGET = 0.85
 IMAGERY_MIN_LINES = 3
@@ -95,7 +98,7 @@ class OnsetResult:
 
 
 def onset_accuracy(ref_starts: Sequence[float], cap_starts: Sequence[float]) -> OnsetResult:
-    """A line is a hit when the caption nearest to [ref - 0.1 s, ref] starts inside that window."""
+    """A line is a hit when the caption nearest to [ref - 0.3 s, ref + 0.2 s] starts inside that window."""
     hits = 0
     errors: list[float] = []
     late: list[tuple[float, float]] = []
@@ -104,10 +107,10 @@ def onset_accuracy(ref_starts: Sequence[float], cap_starts: Sequence[float]) -> 
         best: tuple[float, float, float] | None = None  # (distance to window, |err|, err)
         for c in cap_starts:
             err = c - r
-            if -ONSET_EARLY_S - _EPS <= err <= _EPS:
+            if -ONSET_EARLY_S - _EPS <= err <= ONSET_LATE_S + _EPS:
                 dist = 0.0
             else:
-                dist = (-ONSET_EARLY_S - err) if err < 0 else err
+                dist = (-ONSET_EARLY_S - err) if err < 0 else err - ONSET_LATE_S
             cand = (dist, abs(err), err)
             if best is None or cand < best:
                 best = cand
@@ -115,7 +118,7 @@ def onset_accuracy(ref_starts: Sequence[float], cap_starts: Sequence[float]) -> 
             continue
         err = best[2]
         errors.append(err)
-        if err > _EPS:
+        if err > ONSET_LATE_S + _EPS:
             late.append((r, err))
         elif err < -ONSET_EARLY_S - _EPS:
             early.append((r, err))
@@ -700,6 +703,7 @@ class SongResult:
     timing: TimingRules
     roman: float | None
     notes: list[str] = field(default_factory=list)
+    ref_offset_s: float = 0.0
 
     @property
     def placed_fraction(self) -> float:
@@ -749,7 +753,8 @@ def format_result(r: SongResult) -> str:
     lo, hi = F1_BAND
     lines = [
         f"{r.stem} [{r.lang}]  captions {r.captions}, run {r.seconds:.0f} s, exit {r.return_code}",
-        f"  onset {_pct(o.pct)} ({o.hits}/{o.total}), median error {med}",
+        f"  onset {_pct(o.pct)} ({o.hits}/{o.total}), median error {med}; reference offset {fmt_signed(r.ref_offset_s)} "
+        f"(corrected = .lrc + offset), window -{ONSET_EARLY_S} s to +{ONSET_LATE_S} s",
         f"    late {len(o.late)}: " + (", ".join(fmt_stamp(*x) for x in o.late) or "none"),
         f"    too early {len(o.too_early)}: " + (", ".join(fmt_stamp(*x) for x in o.too_early) or "none"),
         f"  coverage {_pct(c.pct)} ({c.covered_s:.1f}/{c.total_s:.1f} s)",
@@ -786,13 +791,16 @@ class SongSpec:
     lang: str
     roman_suffix: str
     extra_args: tuple[str, ...] = ()
+    ref_offset_s: float = 0.0  # corrected reference time = .lrc time + ref_offset_s
 
 
+# ref_offset_s: per-song median of (vocal-stem onset - .lrc start), measured in diag-24 (Task 24 diagnosis); constant
+# over each song. User decision 2026-12-17: the evaluation corrects the .lrc when it reads it; samples/ is not edited.
 SONGS: list[SongSpec] = [
-    SongSpec("BIGBANG.-.Blue", "ko", "ko-romaji"),
-    SongSpec("Utada.Hikaru.-.First.Love", "ja", "ja-romaji"),
-    SongSpec("Jacky.Cheung.-.Li.Xiang.Lan", "yue", "yue-yale", ("--lang", "yue")),
-    SongSpec("Linda.Wong.-.Bie.Wen.Wo.Shi.Shui", "zh", "zh-pinyin"),
+    SongSpec("BIGBANG.-.Blue", "ko", "ko-romaji", ref_offset_s=0.40),
+    SongSpec("Utada.Hikaru.-.First.Love", "ja", "ja-romaji", ref_offset_s=0.0),
+    SongSpec("Jacky.Cheung.-.Li.Xiang.Lan", "yue", "yue-yale", ("--lang", "yue"), ref_offset_s=-0.18),
+    SongSpec("Linda.Wong.-.Bie.Wen.Wo.Shi.Shui", "zh", "zh-pinyin", ref_offset_s=-1.16),
 ]
 
 
@@ -807,7 +815,8 @@ class References:
     romanized_lrc: bool = False  # the .lrc is romanized, so the reference must be aligned from the .txt
 
 
-def load_references(samples: Path, stem: str, lang: str) -> References | None:
+def load_references(samples: Path, stem: str, lang: str, ref_offset_s: float = 0.0) -> References | None:
+    """Read the references; every .lrc time is shifted once by `ref_offset_s` (corrected = .lrc + offset)."""
     from kanagul.lrc import parse_lrc
     from kanagul.romanize import romanize
     from kanagul.scripts import is_latin_only
@@ -835,7 +844,7 @@ def load_references(samples: Path, stem: str, lang: str) -> References | None:
         texts = [to_traditional(t, lang) for t in texts]
         keys = [to_traditional(t, lang) for t in keys]
     romanized = lang != "en" and all(is_latin_only(t) for t in [ln.text for ln in lines])
-    return References([ln.start for ln in lines], texts, native, english, tri.roman if tri else None, keys, romanized)
+    return References([ln.start + ref_offset_s for ln in lines], texts, native, english, tri.roman if tri else None, keys, romanized)
 
 
 def _native_texts(english: Sequence[Caption], native: Sequence[Caption]) -> list[str]:
@@ -860,7 +869,7 @@ def run_song(
     from kanagul import cli
 
     mp3 = samples / f"{spec.stem}.mp3"
-    refs = load_references(samples, spec.stem, spec.lang)
+    refs = load_references(samples, spec.stem, spec.lang, spec.ref_offset_s)
     if not mp3.is_file() or refs is None:
         return None
     folder = work / spec.stem
@@ -914,5 +923,6 @@ def run_song(
         readable_pct(english), len(refs.texts), unplaced, count_failed(english), retried, stats,
         timing_rules(native, ref_spans), roman_acc,
     )  # fmt: skip
+    result.ref_offset_s = spec.ref_offset_s
     result.notes = [m for m in failures(result) if "unreliable" in m or "unjudged" in m]
     return result
