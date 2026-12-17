@@ -35,9 +35,8 @@ _TIMING = re.compile(r"^\d\d:\d\d:\d\d,\d{3} --> \d\d:\d\d:\d\d,\d{3}$")
 
 def _need_samples() -> None:
     for stem in (FIRST_LOVE, BLUE):
-        for ext in (".mp3", ".lrc"):
-            if not (SAMPLES / f"{stem}{ext}").is_file():
-                pytest.skip(f"sample missing: {stem}{ext}")
+        if not (SAMPLES / f"{stem}.mp3").is_file():
+            pytest.skip(f"sample missing: {stem}.mp3")
 
 
 def _need_cuda() -> None:
@@ -198,22 +197,21 @@ def spy(monkeypatch):
 
 
 # ------------------------------------------------------------------ tests
-# The LRC tests copy the mp3 and the .lrc only. The bilingual .txt would be ignored
-# anyway (an .lrc wins over a .txt), and leaving it out makes the English track generated.
+# Every test copies the mp3 only.
 
 
-def test_e2e_japanese_lrc(tmp_path):
-    _copy(tmp_path, FIRST_LOVE, ".mp3", ".lrc")
-    assert cli.main([str(tmp_path / f"{FIRST_LOVE}.mp3"), "--quiet"]) == 0
+def test_e2e_japanese_transcribed_music(tmp_path):
+    mp3 = _copy(tmp_path, FIRST_LOVE, ".mp3")
+    assert cli.main([str(mp3), "--music", "--quiet"]) == 0
     tracks = _tracks(tmp_path, FIRST_LOVE, "ja")
     _assert_matched(tracks)
     report = _report(tmp_path, FIRST_LOVE)
-    assert "Language: ja" in report and "native=lrc" in report
-    _note("japanese_lrc", tracks, report)
+    assert "Language: ja" in report and "native=transcribed" in report
+    _note("japanese_transcribed", tracks, report)
 
 
 def test_e2e_korean_transcribed_music(tmp_path):
-    mp3 = _copy(tmp_path, BLUE, ".mp3")  # no .lrc and no .txt: it must be transcribed
+    mp3 = _copy(tmp_path, BLUE, ".mp3")
     assert cli.main([str(mp3), "--music", "--quiet"]) == 0
     report = _report(tmp_path, BLUE)
     print("[e2e] korean_transcribed: detected", re.search(r"^Language: (\w+)", report, re.M).group(1))
@@ -223,40 +221,24 @@ def test_e2e_korean_transcribed_music(tmp_path):
     _note("korean_transcribed", tracks, report)
 
 
-def test_e2e_korean_lrc_realign(tmp_path):
-    from kanagul.lrc import parse_lrc
-    from kanagul.sources import _read_text
-
-    _copy(tmp_path, BLUE, ".mp3", ".lrc")
-    assert cli.main([str(tmp_path / f"{BLUE}.mp3"), "--realign", "--quiet"]) == 0
-    tracks = _tracks(tmp_path, BLUE, "ko")
-    count = _assert_matched(tracks)
-    lrc_lines = len(parse_lrc(_read_text(tmp_path / f"{BLUE}.lrc"), None).lines)
-    report = _report(tmp_path, BLUE)
-    flags = _flag_count(report)
-    print(f"[e2e] korean_lrc_realign: captions={count} lrc_lines={lrc_lines} flags={flags}")
-    assert count == lrc_lines
-    _note("korean_lrc_realign", tracks, report)
-
-
 def test_e2e_batch_folder(tmp_path, spy):
     folder = tmp_path / "batch"
     folder.mkdir()
-    _copy(folder, FIRST_LOVE, ".mp3", ".lrc")
-    _copy(folder, BLUE, ".mp3")  # no .lrc and no .txt
+    _copy(folder, FIRST_LOVE, ".mp3")
+    _copy(folder, BLUE, ".mp3")
     assert cli.main([str(folder), "--music", "--quiet"]) == 0
     results = spy.instances[-1].results
     sources = {r.media.name: r.sources for r in results}
     from kanagul.models import TrackKind
 
     by_name = {name: s[TrackKind.NATIVE] for name, s in sources.items()}
-    assert by_name == {f"{FIRST_LOVE}.mp3": "lrc", f"{BLUE}.mp3": "transcribed"}
+    assert by_name == {f"{FIRST_LOVE}.mp3": "transcribed", f"{BLUE}.mp3": "transcribed"}
     assert all(r.status == "ok" for r in results)
 
 
 def test_e2e_check(tmp_path, spy):
-    _copy(tmp_path, FIRST_LOVE, ".mp3", ".lrc")
-    assert cli.main([str(tmp_path / f"{FIRST_LOVE}.mp3"), "--check", "--quiet"]) == 0
+    _copy(tmp_path, FIRST_LOVE, ".mp3")
+    assert cli.main([str(tmp_path / f"{FIRST_LOVE}.mp3"), "--music", "--check", "--quiet"]) == 0
     report = _report(tmp_path, FIRST_LOVE)
     assert re.search(r"^Models: .*check=gpt-oss:20b", report, re.M)
     _tracks(tmp_path, FIRST_LOVE, "ja")
@@ -310,7 +292,7 @@ def test_e2e_long_input(tmp_path, spy):
 
 
 def test_e2e_offline(tmp_path, monkeypatch):
-    _copy(tmp_path, FIRST_LOVE, ".mp3", ".lrc")
+    _copy(tmp_path, FIRST_LOVE, ".mp3")
     allowed = {"127.0.0.1", "::1", "localhost"}
     attempts: list[str] = []
     real_create = socket.create_connection
@@ -332,7 +314,7 @@ def test_e2e_offline(tmp_path, monkeypatch):
 
     monkeypatch.setattr(socket, "create_connection", create_connection)
     monkeypatch.setattr(socket.socket, "connect", connect)
-    assert cli.main([str(tmp_path / f"{FIRST_LOVE}.mp3"), "--quiet"]) == 0
+    assert cli.main([str(tmp_path / f"{FIRST_LOVE}.mp3"), "--music", "--quiet"]) == 0
     assert attempts, "the run never connected to Ollama?"
     _assert_matched(_tracks(tmp_path, FIRST_LOVE, "ja"))
 
@@ -344,23 +326,23 @@ def _need_sample(stem: str, *exts: str) -> None:
 
 
 def _chinese_run(tmp_path: Path, stem: str, lang: str, roman: str, extra: list[str]):
-    _copy(tmp_path, stem, ".mp3", ".lrc", ".txt")  # the .txt carries the published romanization and English
-    assert cli.main([str(tmp_path / f"{stem}.mp3"), *extra, "--quiet"]) == 0
+    _copy(tmp_path, stem, ".mp3")
+    assert cli.main([str(tmp_path / f"{stem}.mp3"), "--music", *extra, "--quiet"]) == 0
     tracks = _tracks(tmp_path, stem, lang, roman)
     _assert_matched(tracks)
     report = _report(tmp_path, stem)
-    assert f"Language: {lang}" in report and "native=lrc" in report
+    assert f"Language: {lang}" in report and "native=transcribed" in report
     print("[e2e]", stem[:6], re.search(r"^Sources: .*$", report, re.M).group(0))
     _note(f"{lang}_{roman}", tracks, report)
     return tracks
 
 
-def test_e2e_cantonese_lrc_with_published_lines(tmp_path):
-    _need_sample(LI_XIANG_LAN, ".mp3", ".lrc", ".txt")
+def test_e2e_cantonese_transcribed_music(tmp_path):
+    _need_sample(LI_XIANG_LAN, ".mp3")
     # Sung Cantonese is often written in standard Chinese, so detection says zh: --lang yue forces it.
     _chinese_run(tmp_path, LI_XIANG_LAN, "yue", "yale", ["--lang", "yue"])
 
 
-def test_e2e_mandarin_lrc_with_published_lines(tmp_path):
-    _need_sample(BIE_WEN_WO, ".mp3", ".lrc", ".txt")
+def test_e2e_mandarin_transcribed_music(tmp_path):
+    _need_sample(BIE_WEN_WO, ".mp3")
     _chinese_run(tmp_path, BIE_WEN_WO, "zh", "pinyin", [])
