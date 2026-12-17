@@ -147,8 +147,27 @@ def test_ensure_cuda_dlls_adds_bin_dirs_once(monkeypatch, tmp_path):
     (tmp_path / "nvidia" / "other").mkdir(parents=True)
     monkeypatch.setattr(gpu, "_site_dirs", lambda: [str(tmp_path)])
     monkeypatch.setattr(gpu, "_added", set())
+    monkeypatch.setenv("PATH", "orig")
     added = []
     monkeypatch.setattr(os, "add_dll_directory", lambda p: added.append(p))
     gpu.ensure_cuda_dlls()
     gpu.ensure_cuda_dlls()
     assert len(added) == 2 and len(set(added)) == 2
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows DLL directories")
+def test_ensure_cuda_dlls_adds_torch_lib(monkeypatch, tmp_path):
+    (tmp_path / "torch" / "lib").mkdir(parents=True)
+    (tmp_path / "nvidia" / "cublas" / "bin").mkdir(parents=True)
+    monkeypatch.setattr(gpu, "_site_dirs", lambda: [str(tmp_path)])
+    monkeypatch.setattr(gpu, "_added", set())
+    monkeypatch.setenv("PATH", "orig")
+    added = []
+    monkeypatch.setattr(os, "add_dll_directory", lambda p: added.append(p))
+    gpu.ensure_cuda_dlls()
+    gpu.ensure_cuda_dlls()
+    expected = [str(tmp_path / "torch" / "lib"), str(tmp_path / "nvidia" / "cublas" / "bin")]
+    assert sorted(added) == sorted(expected)
+    # CTranslate2 loads cuBLAS with a plain LoadLibrary, which only searches PATH.
+    parts = os.environ["PATH"].split(os.pathsep)
+    assert sorted(parts[:2]) == sorted(expected) and parts[2:] == ["orig"]

@@ -9,9 +9,13 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "cutlet>=0.5.2",
+    "faster-whisper>=1.2.1",
     "fugashi>=1.5.2",
     "httpx>=0.29.0",
     "huggingface-hub>=2.7.0",
+    "stable-ts>=2.19.1",
+    "torch>=2.11.0",
+    "torchaudio>=2.11.0",
     "unidic-lite>=1.0.8",
 ]
 
@@ -42,3 +46,7 @@ markers = [
     "e2e: needs samples/",
     "network: needs network access",
 ]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchaudio = { index = "pytorch-cu128" }
