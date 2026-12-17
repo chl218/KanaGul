@@ -10,6 +10,7 @@ from kanagul.sources import (
     find_sidecars,
     pair_published,
     read_lines,
+    split_bilingual_txt,
 )
 
 
@@ -93,3 +94,69 @@ def test_expand_inputs_dedupes_relative_and_absolute(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     got = expand_inputs([str(tmp_path / "song.mp3"), "song.mp3", "./song.mp3", "."])
     assert len(got) == 1
+
+
+def test_bilingual_txt_pairs(tmp_path):
+    p = tmp_path / "s.txt"
+    p.write_text("最後のキス\nThe last kiss\n東京\nTokyo\n\nI love you\nI love you\n愛してる\nI love you too\n", "utf-8")
+    b = split_bilingual_txt(p)
+    assert b.lyrics == ["最後のキス", "東京", "I love you", "愛してる"]
+    assert b.translation == ["The last kiss", "Tokyo", "I love you", "I love you too"]
+
+
+def test_plain_lyrics_txt_is_not_bilingual(tmp_path):
+    p = tmp_path / "s.txt"
+    p.write_text("最後のキス\n東京\n\n愛してる\n", "utf-8")
+    assert split_bilingual_txt(p) is None
+
+
+def test_odd_block_is_not_bilingual(tmp_path):
+    p = tmp_path / "s.txt"
+    p.write_text("一\nOne\n二\n", "utf-8")
+    assert split_bilingual_txt(p) is None
+
+
+def test_latin_pair_must_repeat(tmp_path):
+    p = tmp_path / "s.txt"
+    p.write_text("東京\nTokyo\nhello\ngoodbye\n", "utf-8")
+    assert split_bilingual_txt(p) is None
+
+
+def test_latin_pair_repeat_ignores_case_and_space(tmp_path):
+    p = tmp_path / "s.txt"
+    p.write_text("東京\nTokyo\nHello \n hello\n", "utf-8")
+    assert split_bilingual_txt(p).lyrics == ["東京", "Hello"]
+
+
+def test_all_latin_file_is_not_bilingual(tmp_path):
+    p = tmp_path / "s.txt"
+    p.write_text("hello\nhello\nbye\nbye\n", "utf-8")
+    assert split_bilingual_txt(p) is None
+
+
+def test_second_line_must_be_latin(tmp_path):
+    p = tmp_path / "s.txt"
+    p.write_text("東京\n大阪\n", "utf-8")
+    assert split_bilingual_txt(p) is None
+
+
+def test_blank_file_is_not_bilingual(tmp_path):
+    p = tmp_path / "s.txt"
+    p.write_text("\n  \n\n", "utf-8")
+    assert split_bilingual_txt(p) is None
+
+
+def test_bilingual_bom_and_crlf(tmp_path):
+    p = tmp_path / "s.txt"
+    p.write_bytes("\ufeff東京\r\nTokyo\r\n \t \r\n\r\n愛\r\nLove\r\n".encode("utf-8"))
+    b = split_bilingual_txt(p)
+    assert b.lyrics == ["東京", "愛"]
+    assert b.translation == ["Tokyo", "Love"]
+
+
+def test_bilingual_not_utf8_raises(tmp_path):
+    p = tmp_path / "jp.txt"
+    p.write_bytes("東京\nTokyo\n".encode("shift_jis"))
+    with pytest.raises(TextFileError, match="jp.txt"):
+        split_bilingual_txt(p)
+

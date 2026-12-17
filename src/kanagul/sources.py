@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kanagul.models import Flag, FlagReason, TrackKind
+from kanagul.scripts import is_latin_only
 
 MEDIA_EXTS = {
     ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma",
@@ -72,13 +73,50 @@ def find_sidecars(media: Path) -> Sidecars:
     return Sidecars(lyrics, _find_ci(media, ".en.txt"), _find_ci(media, ".roman.txt"))
 
 
-def read_lines(path: Path) -> list[str]:
+def _read_text(path: Path) -> str:
     try:
-        text = path.read_bytes().decode("utf-8-sig")
+        return path.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as e:
         raise TextFileError(f"{path.name}: not UTF-8 text") from e
-    lines = (line.strip() for line in text.splitlines())
+
+
+def read_lines(path: Path) -> list[str]:
+    lines = (line.strip() for line in _read_text(path).splitlines())
     return [line for line in lines if line]
+
+
+@dataclass
+class BilingualText:
+    lyrics: list[str]
+    translation: list[str]
+
+
+def split_bilingual_txt(path: Path) -> BilingualText | None:
+    """Split an interleaved (native line, English line) text file, or None if it isn't one."""
+    blocks: list[list[str]] = [[]]
+    for raw in _read_text(path).splitlines():
+        line = raw.strip()
+        if line:
+            blocks[-1].append(line)
+        elif blocks[-1]:
+            blocks.append([])
+    if not blocks[-1]:
+        blocks.pop()
+    if not blocks or any(len(b) % 2 for b in blocks):
+        return None
+    lyrics: list[str] = []
+    translation: list[str] = []
+    for block in blocks:
+        for first, second in zip(block[::2], block[1::2]):
+            if not is_latin_only(second):
+                return None
+            if is_latin_only(first) and first.casefold() != second.casefold():
+                return None
+            lyrics.append(first)
+            translation.append(second)
+    if all(is_latin_only(x) for x in lyrics):
+        return None
+    return BilingualText(lyrics, translation)
 
 
 def pair_published(
