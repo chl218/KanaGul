@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from kanagul.config import TRANSLATE_BATCH, TRANSLATE_CONTEXT, TRANSLATION_FAILED
+from kanagul.config import TRANSLATE_BATCH, TRANSLATE_CONTEXT, TRANSLATE_REFERENCE_MAX, TRANSLATION_FAILED
 from kanagul.models import Caption, Flag, FlagReason, Lang, TrackKind
 from kanagul.ollama_client import ChatClient, OllamaUnavailable
 from kanagul.scripts import is_latin_only
@@ -46,7 +46,7 @@ def validate_reply(reply: str, expected: list[int]) -> dict[int, str] | None:
     return out
 
 
-def _system_prompt(lang: Lang, mode: str) -> str:
+def _system_prompt(lang: Lang, mode: str, reference: list[tuple[str, str]] | None = None) -> str:
     parts = [
         f"You translate {_LANG_NAMES[lang]} subtitles into English.",
         "Give a faithful translation of the meaning in plain, concise subtitle English.",
@@ -57,6 +57,13 @@ def _system_prompt(lang: Lang, mode: str) -> str:
     ]
     if mode == "music":
         parts.insert(2, "These are song lyrics: keep the meaning and feeling, not a word-for-word rendering.")
+    if reference:
+        parts.append(
+            "Published translation of this song (native -> English). Reuse its English wording for the "
+            "matching part of each line; do not invent a different translation when the published one "
+            "covers the line."
+        )
+        parts += [f"{_flat(native)} -> {_flat(english)}" for native, english in reference[:TRANSLATE_REFERENCE_MAX]]
     return "\n".join(parts)
 
 
@@ -78,8 +85,13 @@ def translate_captions(
     lang: Lang,
     mode: Literal["speech", "music"],
     on_batch: Callable[[int, int], None] | None = None,
+    reference: list[tuple[str, str]] | None = None,
 ) -> TranslationOutcome:
-    """Translate every caption. Output has the same length and order as `captions`."""
+    """Translate every caption. Output has the same length and order as `captions`.
+
+    `reference` is the user's published (native, English) pairs for the whole song; the
+    model is told to reuse their wording. Only the first 200 pairs are sent.
+    """
     texts: list[str | None] = [None] * len(captions)
     groups: dict[int, list[int]] = {}  # representative index -> all indices sharing its text
     seen: dict[str, int] = {}
@@ -96,7 +108,7 @@ def translate_captions(
         groups[i] = [i]
         work.append(i)
 
-    system = _system_prompt(lang, mode)
+    system = _system_prompt(lang, mode, reference)
     flags: list[Flag] = []
 
     def flag(rep: int, reason: FlagReason) -> None:

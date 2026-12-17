@@ -70,6 +70,12 @@ Notes:
   by their native text, so repeated choruses all get it; an `.lrc` line with no match is generated,
   and the report says "N of M lines matched". Precedence: `song.en.txt` / `song.roman.txt` (or
   `--translation` / `--roman`), then the sibling `song.txt`, then lines embedded in the `.lrc`.
+  Lines with no match are generated *with your pairs as a reference*: the model sees all your
+  published (native, English) pairs (up to 200) and is told to reuse your wording where it covers
+  the line. Only the unmatched lines are sent. The report gets a `translation reference:` line,
+  and its English source reads `en=published+reference` (some lines published, the rest generated
+  with the reference) or `en=generated+reference` (none matched). `--check` still checks only the
+  generated lines.
   A `.txt` in neither shape is ignored when an `.lrc` exists.
 - Write repeats (choruses) out in full in plain lyrics; kanagul does not expand "x2" markers.
 - Files from Notepad (UTF-8 with BOM, CRLF) are fine. A file that is not UTF-8 (Shift-JIS, Big5)

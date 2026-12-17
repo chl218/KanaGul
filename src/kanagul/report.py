@@ -29,6 +29,7 @@ def write_report(
     flags: list[Flag],
     captions_by_track: dict[TrackKind, list[Caption]],
     warnings: list[str],
+    reference: str | None = None,
 ) -> None:
     lines = [
         f"kanagul report: {media_name}",
@@ -36,8 +37,10 @@ def write_report(
         "Sources: " + ", ".join(f"{k.value}={sources[k]}" for k in TrackKind if k in sources),
         "Models: " + ", ".join(f"{k}={v}" for k, v in models.items()),
         f"Flags: {len(flags)}",
-        "",
     ]
+    if reference:
+        lines.insert(4, f"translation reference: {reference}")
+    lines.append("")
     if warnings:
         lines.append("Warnings:")
         lines += [f"  - {_flat(w)}" for w in warnings]
