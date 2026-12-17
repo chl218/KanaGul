@@ -22,3 +22,27 @@ cutlet) ships only as source and is compiled during install.
     gukmul), and it is GPLv3.
   - `g2pk2` 0.0.3: not offline. It downloads the NLTK `cmudict` corpus on import and
     pip-installs `python-mecab-ko` the first time it is used.
+
+## Translation quality notes
+
+`scripts/translation_probe.py <song.lrc> <bilingual.txt>` (dev-only) translates a sample
+`.lrc` with `qwen3.5:9b` in music mode, matches each caption to a published English line
+by its native text, and has `gpt-oss:20b` judge whether the meanings agree (meaning, not
+wording). Lines whose lyric is already English are skipped. Output goes to the gitignored
+`samples/probe/`.
+
+Result with the shipped prompt and batch size (no tuning needed), one run per song:
+
+| Song language | Judged lines | Same meaning |
+|---|---|---|
+| Japanese | 13 | 12 (92%) |
+| Korean | 19 | 16 (84%) |
+
+- The few mismatches were of three kinds: our line covering only half of a longer
+  published line (a caption-splitting artefact, not a translation error), a near-synonym
+  the judge treated as a change, and one line where the published English is a looser
+  paraphrase than ours.
+- Samples are small, and a published translation is itself an interpretation. Treat
+  these as a sanity check, not a benchmark.
+- Ollama sometimes fails a model load with a CUDA init error right after another model
+  was unloaded. The probe waits and retries.
