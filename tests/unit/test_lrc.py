@@ -66,8 +66,8 @@ def test_lines_after_audio_end_are_dropped_and_flagged():
     assert r.flags[0].reason == FlagReason.LRC_OVER_SILENCE and r.flags[0].time == 12.0
 
 
-def test_bom_and_crlf_are_stripped():
-    r = parse_lrc("﻿[00:01.00]一\r\n[00:03.00]二\r\n", 10.0)
+def test_crlf_lines_are_stripped():
+    r = parse_lrc("[00:01.00]一\r\n[00:03.00]二\r\n", 10.0)
     assert [l.text for l in r.lines] == ["一", "二"]
 
 

@@ -57,7 +57,7 @@ def parse_lrc(text: str, audio_duration: float | None) -> LrcResult:
     warnings: list[str] = []
     offset = 0.0
     entries: list[tuple[float, str]] = []  # (time, text); empty text is a break
-    for raw in text.lstrip("﻿").splitlines():
+    for raw in text.splitlines():
         line = raw.strip()
         if not line:
             continue
