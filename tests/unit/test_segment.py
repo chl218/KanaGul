@@ -1,6 +1,6 @@
 from kanagul.config import MAX_CHARS_CJK, MAX_CHARS_LATIN, MAX_LINES_NATIVE
 from kanagul.models import Word
-from kanagul.segment import build_captions, native_limits, wrap_text
+from kanagul.segment import build_captions, group_words, native_limits, split_at_onsets, wrap_text
 
 
 def w(t, s, e):
@@ -78,3 +78,95 @@ def test_single_stretched_word_is_capped_at_max_duration():
     assert (caps[0].start, caps[0].end) == (10.0, 16.0)
     caps = build_captions([w("long ", 10.0, 31.0)], "en", "music")
     assert caps[0].end == 18.0
+
+
+def _six(lang="en"):
+    """Six 1 s words over [10, 16], no pauses."""
+    return [w(f"w{i}", 10.0 + i, 11.0 + i) for i in range(6)]
+
+
+def _groups(words, lang="en"):
+    return group_words(words, lang, "music")
+
+
+def test_group_words_matches_build_captions_grouping():
+    words = _six()
+    assert [g for g in _groups(words)] == [words]
+    assert len(build_captions(words, "en", "music")) == 1
+
+
+def test_split_at_onset_cuts_at_nearest_word_and_starts_at_onset():
+    caps = split_at_onsets(_groups(_six()), [13.0], "en")
+    assert [c.text for c in caps] == ["w0 w1 w2", "w3 w4 w5"]
+    assert caps[1].start == 13.0
+    assert caps[0].start == 10.0 and caps[0].end == 13.0  # last word ends at 13.0, capped at the onset
+
+
+def test_split_cuts_at_word_nearest_the_onset_not_the_onset_itself():
+    caps = split_at_onsets(_groups(_six()), [13.4], "en")  # word 3 starts 13.0, word 4 at 14.0
+    assert [c.text for c in caps] == ["w0 w1 w2", "w3 w4 w5"]
+    assert caps[1].start == 13.4
+    assert caps[0].end == 13.0  # last word's end, not stretched to the onset
+
+
+def test_split_piece_before_is_capped_at_the_onset():
+    words = _six()
+    caps = split_at_onsets(_groups(words), [12.7], "en")  # nearest word start is 13.0, but the onset is 12.7
+    assert [c.text for c in caps] == ["w0 w1 w2", "w3 w4 w5"]
+    assert caps[0].end == 12.7
+
+
+def test_onset_inside_the_head_is_not_split():
+    assert len(split_at_onsets(_groups(_six()), [10.5], "en")) == 1
+
+
+def test_onset_inside_the_tail_is_not_split():
+    assert len(split_at_onsets(_groups(_six()), [15.7], "en")) == 1
+
+
+def test_two_onsets_make_three_captions():
+    caps = split_at_onsets(_groups(_six()), [12.0, 14.0], "en")
+    assert [c.text for c in caps] == ["w0 w1", "w2 w3", "w4 w5"]
+    assert [c.start for c in caps] == [10.0, 12.0, 14.0]
+
+
+def test_onset_nearest_the_first_word_does_not_split():
+    words = [w("a", 10.0, 11.0), w("b", 11.5, 12.5), w("c", 12.5, 16.0)]
+    # the onset is past the head margin but nearest the first word, so a piece would be empty
+    assert len(split_at_onsets(_groups(words), [10.7], "en")) == 1
+
+
+def test_two_onsets_with_the_same_nearest_word_cut_once():
+    caps = split_at_onsets(_groups(_six()), [13.0, 13.2], "en")
+    assert len(caps) == 2
+
+
+def test_cjk_pieces_are_joined_without_spaces():
+    words = [w(ch, 10.0 + i, 11.0 + i) for i, ch in enumerate("你好世界今天")]
+    caps = split_at_onsets(_groups(words, "zh"), [13.0], "zh")
+    assert [c.text for c in caps] == ["你好世", "界今天"]
+
+
+def test_latin_pieces_are_joined_with_spaces_and_wrapped():
+    words = [w("abcdefghij", 10.0 + i, 11.0 + i) for i in range(6)]
+    caps = split_at_onsets(_groups(words), [13.0], "en")
+    assert caps[0].text == "abcdefghij abcdefghij abcdefghij"[: len(caps[0].text)]
+    assert " " in caps[0].text.replace("\n", " ")
+
+
+def test_each_caption_is_cut_by_its_own_onsets_only():
+    words = [w("a", 0.0, 1.0), w("b", 1.0, 2.0), w("c", 2.0, 3.0), w("d", 3.0, 4.0), w("e", 10.0, 11.0), w("f", 11.0, 12.0)]
+    caps = split_at_onsets(_groups(words), [2.0], "en")
+    assert [c.text for c in caps] == ["a b", "c d", "e f"]
+
+
+def test_short_pieces_get_the_minimum_duration():
+    words = [w("a", 10.0, 10.2), w("b", 10.2, 10.4)] + [w(f"x{i}", 10.5 + i, 11.5 + i) for i in range(5)]
+    caps = split_at_onsets(_groups(words), [10.9], "en")
+    assert [c.text for c in caps] == ["a b", "x0 x1 x2 x3 x4"]
+    assert caps[0].end == 10.9  # raised towards 1.0 s, but never past the next caption's start
+
+
+def test_no_onsets_equals_build_captions():
+    words = _six()
+    assert split_at_onsets(_groups(words), [], "en") == build_captions(words, "en", "music")

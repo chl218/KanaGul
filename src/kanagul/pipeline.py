@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 from kanagul.config import (
     MAX_CAPTION_MUSIC_S,
@@ -26,6 +26,9 @@ from kanagul.config import (
     MAX_LINES_DERIVED,
     MIN_CAPTION_S,
     PHASED_MODEL_BYTES,
+    SPLIT_ONSET_DB,
+    SPLIT_QUIET_S,
+    SPLIT_WINDOW_S,
 )
 from kanagul.check import check_translations
 from kanagul.guard import apply_guard, lrc_silence_flags
@@ -35,7 +38,7 @@ from kanagul.models import LANGS, Caption, Flag, FlagReason, Lang, TrackKind, tr
 from kanagul.ollama_client import ChatClient, OllamaUnavailable
 from kanagul.romanize import normalize_native, romanize
 from kanagul.scripts import detect_text_language
-from kanagul.segment import build_captions, native_limits, wrap_text
+from kanagul.segment import build_captions, group_words, native_limits, split_at_onsets, wrap_text
 from kanagul.sources import find_sibling_text, find_sidecars, read_lines, split_bilingual_txt, split_trilingual_txt
 from kanagul.sources import pair_published
 from kanagul.timing import apply_timing_rules
@@ -100,6 +103,13 @@ class UiLike(Protocol):
     def progress(self, media: Path, done: float, total: float) -> None: ...
     def file_finish(self, result: FileResult) -> None: ...
     def warn(self, message: str) -> None: ...
+
+
+@runtime_checkable
+class OnsetSource(Protocol):
+    """Where the voice comes back in after a quiet stretch (separate.VocalEnergy)."""
+
+    def onsets(self, threshold_db: float, quiet_s: float, window_s: float) -> list[float]: ...
 
 
 @dataclass
@@ -513,7 +523,11 @@ def _transcribed_captions(job: FileJob, rt: _Runtime) -> Lang:
         condition_on_previous_text=not job.music,
     )
     lang = transcript.lang
-    captions = build_captions(transcript.words, lang, job.mode)
+    if job.music and isinstance(job.energy, OnsetSource):
+        onsets = job.energy.onsets(SPLIT_ONSET_DB, SPLIT_QUIET_S, SPLIT_WINDOW_S)
+        captions = split_at_onsets(group_words(transcript.words, lang, job.mode), onsets, lang, job.mode)
+    else:
+        captions = build_captions(transcript.words, lang, job.mode)
     if job.music and job.energy is not None:
         captions, guard_flags = apply_guard(captions, job.energy)
         job.flags += guard_flags

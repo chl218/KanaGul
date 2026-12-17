@@ -375,7 +375,7 @@ def test_energy_factory_returns_a_callable_over_time_spans(monkeypatch):
         def __init__(self, path):
             self.path = path
 
-        def db(self, start, end):
+        def __call__(self, start, end):
             return -12.5
 
     monkeypatch.setattr(separate, "VocalEnergy", FakeEnergy)

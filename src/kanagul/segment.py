@@ -9,6 +9,8 @@ from kanagul.config import (
     MAX_CHARS_LATIN,
     MAX_LINES_NATIVE,
     MIN_CAPTION_S,
+    SPLIT_MIN_HEAD_S,
+    SPLIT_MIN_TAIL_S,
 )
 from kanagul.models import Caption, Lang, Word
 
@@ -70,7 +72,8 @@ def _ends_with_punct(word: Word) -> bool:
     return bool(t) and t[-1] in BREAK_PUNCT
 
 
-def build_captions(words: list[Word], lang: Lang, mode: Literal["speech", "music"]) -> list[Caption]:
+def group_words(words: list[Word], lang: Lang, mode: Literal["speech", "music"]) -> list[list[Word]]:
+    """Split words into caption-sized groups at pauses, punctuation and the length limits."""
     max_chars, max_lines = native_limits(lang)
     max_dur = MAX_CAPTION_MUSIC_S if mode == "music" else MAX_CAPTION_SPEECH_S
 
@@ -97,11 +100,15 @@ def build_captions(words: list[Word], lang: Lang, mode: Literal["speech", "music
         cur.append(word)
     if cur:
         groups.append(cur)
+    return groups
 
-    captions = [  # one stretched word cannot be split, so cap the end at max_dur
-        Caption(g[0].start, min(g[-1].end, g[0].start + max_dur), wrap_text(_join(g, lang), max_chars, max_lines))
-        for g in groups
-    ]
+
+def _caption(group: list[Word], start: float, end: float, lang: Lang) -> Caption:
+    max_chars, max_lines = native_limits(lang)
+    return Caption(start, end, wrap_text(_join(group, lang), max_chars, max_lines))
+
+
+def _raise_to_minimum(captions: list[Caption]) -> list[Caption]:
     for i, cap in enumerate(captions):
         if cap.end - cap.start < MIN_CAPTION_S:
             target = cap.start + MIN_CAPTION_S
@@ -109,3 +116,53 @@ def build_captions(words: list[Word], lang: Lang, mode: Literal["speech", "music
                 target = min(target, captions[i + 1].start)
             cap.end = max(cap.end, target)
     return captions
+
+
+def build_captions(words: list[Word], lang: Lang, mode: Literal["speech", "music"]) -> list[Caption]:
+    return split_at_onsets(group_words(words, lang, mode), [], lang, mode)
+
+
+def _cuts(group: list[Word], start: float, end: float, onsets: list[float]) -> list[tuple[int, float]]:
+    """(index of the first word of the new piece, onset) for each usable onset in the caption."""
+    cuts: list[tuple[int, float]] = []
+    for onset in onsets:
+        if not start + SPLIT_MIN_HEAD_S < onset < end - SPLIT_MIN_TAIL_S:
+            continue
+        idx = min(range(len(group)), key=lambda i: abs(group[i].start - onset))
+        if idx > 0 and (not cuts or idx > cuts[-1][0]):
+            cuts.append((idx, onset))
+    return cuts
+
+
+def split_at_onsets(
+    groups: list[list[Word]],
+    onsets: list[float],
+    lang: Lang,
+    mode: Literal["speech", "music"] = "music",
+) -> list[Caption]:
+    """Captions from word groups, each cut where the voice comes back in after a quiet stretch.
+
+    `onsets` are times in seconds, ascending. For each caption, an onset strictly
+    inside (start + SPLIT_MIN_HEAD_S, end - SPLIT_MIN_TAIL_S) cuts the group before the
+    word whose start is nearest the onset, provided both pieces keep a word and the
+    cuts stay strictly increasing. A new piece starts at the onset (Whisper's word
+    starts run early), and the piece before it ends at its last word's end, capped
+    at the onset.
+    """
+    max_dur = MAX_CAPTION_MUSIC_S if mode == "music" else MAX_CAPTION_SPEECH_S
+    captions: list[Caption] = []
+    for g in groups:
+        start = g[0].start
+        end = min(g[-1].end, start + max_dur)  # one stretched word cannot be split, so cap at max_dur
+        cuts = _cuts(g, start, end, onsets)
+        bounds = [0] + [i for i, _ in cuts] + [len(g)]
+        piece_starts = [start] + [t for _, t in cuts]
+        for n, (a, b) in enumerate(zip(bounds, bounds[1:])):
+            piece = g[a:b]
+            piece_end = min(piece[-1].end, end)
+            if n < len(cuts):
+                piece_end = min(piece_end, cuts[n][1])
+            else:
+                piece_end = min(piece_end, piece_starts[n] + max_dur)
+            captions.append(_caption(piece, piece_starts[n], piece_end, lang))
+    return _raise_to_minimum(captions)

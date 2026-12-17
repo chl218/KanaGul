@@ -772,3 +772,53 @@ def test_written_srts_get_timing_rules_and_match_across_tracks(tmp_path):
         assert timing_lines(tmp_path / f"song.{suffix}.srt") == ["01:00:09,950 --> 01:00:12,500"]
     report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
     assert "09,950" not in report and "12,500" not in report
+
+
+class OnsetEnergy:
+    """Callable energy with an onsets() method, like VocalEnergy."""
+
+    def __init__(self, found):
+        self.found = found
+        self.calls = []
+
+    def __call__(self, start, end):
+        return -20.0
+
+    def onsets(self, threshold_db, quiet_s, window_s):
+        self.calls.append((threshold_db, quiet_s, window_s))
+        return list(self.found)
+
+
+SIX_WORDS = [Word(10.0 + i, 11.0 + i, ch, 0.9) for i, ch in enumerate("あいうえおか")]
+
+
+def _run_with_energy(tmp_path, energy, **opt_kw):
+    rig = Rig(transcriber=FakeTranscriber([], words=SIX_WORDS))
+    eng = rig.engines()
+    eng.energy_factory = lambda p: energy
+    [res] = run([media(tmp_path)], make_opts(**opt_kw), eng, rig.ui)
+    return res
+
+
+def test_song_mode_splits_captions_at_vocal_onsets(tmp_path):
+    energy = OnsetEnergy([13.0])
+    res = _run_with_energy(tmp_path, energy, music=True)
+    assert res.captions == 2
+    assert energy.calls == [(-35.0, 0.15, 0.05)]
+
+
+def test_speech_mode_does_not_ask_for_onsets(tmp_path):
+    energy = OnsetEnergy([13.0])
+    res = _run_with_energy(tmp_path, energy)
+    assert res.captions == 1
+    assert energy.calls == []
+
+
+def test_song_mode_without_onset_source_does_not_split(tmp_path):
+    res = _run_with_energy(tmp_path, lambda s, e: -20.0, music=True)
+    assert res.captions == 1
+
+
+def test_song_mode_with_no_energy_does_not_crash(tmp_path):
+    res = _run_with_energy(tmp_path, None, music=True)
+    assert res.captions == 1

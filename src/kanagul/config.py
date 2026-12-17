@@ -30,6 +30,14 @@ DEFAULT_WHISPER = "large-v3"
 PHASED_MODEL_BYTES = 8 * 1024**3
 
 SILENCE_DB = -45.0
+
+# Song mode splits a caption where the vocals stem goes quiet and the voice comes
+# back in (2026-12-17 diagnosis).
+SPLIT_ONSET_DB = -35.0  # the voice "comes in" when the short-window level crosses up through this
+SPLIT_QUIET_S = 0.15  # the level must have stayed below SPLIT_ONSET_DB this long just before
+SPLIT_WINDOW_S = 0.05  # window of the short-window level, sampled every 10 ms frame
+SPLIT_MIN_HEAD_S = 0.6  # only split at an onset more than this after the caption's start
+SPLIT_MIN_TAIL_S = 0.4  # only split at an onset more than this before the caption's end
 LOW_CONF_LOGPROB = -1.0
 LOW_ALIGN_CONF = 0.5
 
