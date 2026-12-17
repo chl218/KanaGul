@@ -1,14 +1,347 @@
-﻿"""Command line entry point."""
+"""Command line entry point: `kanagul <inputs...>` and `kanagul setup`.
+
+Heavy imports (torch, faster-whisper, huggingface_hub) stay inside functions, so
+`kanagul --help` is fast. Runs force Hugging Face offline mode before any of them
+is imported; only `kanagul setup` (without --verify) may use the network.
+"""
+
+from __future__ import annotations
 
 import argparse
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlparse
 
-from kanagul import __version__
+from kanagul import __version__, model_store
+from kanagul.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, DEFAULT_OLLAMA_URL, DEFAULT_WHISPER
+from kanagul.ollama_client import OllamaUnavailable
+from kanagul.progress import Ui
+from kanagul.sources import InputError, expand_inputs, find_sidecars
+
+EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
+_SETUP_HINT = "run 'kanagul setup'"
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_WHISPER_MANIFEST_PREFIX = "whisper-"
+_WHISPER = "whisper-large-v3"
+_DEMUCS = "htdemucs"
+_LANGS = ["auto", "en", "ja", "ko", "zh", "yue"]
+
+
+class UsageError(Exception):
+    pass
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str):  # argparse would sys.exit(2); main() returns 2 instead
+        raise UsageError(message)
+
+
+def _eprint(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+# ------------------------------------------------------------------ parsing
+
+
+def _run_parser() -> argparse.ArgumentParser:
+    p = _Parser(
+        prog="kanagul",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Offline subtitle maker: native, romanized and English SRT tracks from "
+        "songs and video audio. Run 'kanagul setup' once to download the models.",
+        epilog="kanagul setup [--verify]   download the Whisper and Demucs models and check\n"
+        "                               ffmpeg and Ollama (--verify re-checks the files instead)",
+    )
+    p.add_argument("--version", action="store_true", help="print the version and exit")
+    p.add_argument("inputs", nargs="*", help="media files, glob patterns and/or folders")
+    p.add_argument("--music", action="store_true", help="song mode: vocal separation, no VAD, sung-line captions")
+    p.add_argument("--lyrics", metavar="FILE", help="lyrics (.txt or .lrc) for a single input; implies --music")
+    p.add_argument("--translation", metavar="FILE", help="published English translation for a single input")
+    p.add_argument("--roman", metavar="FILE", help="published romanization for a single input")
+    p.add_argument("--realign", action="store_true", help="re-time .lrc lyrics against the audio instead of using its times")
+    p.add_argument("--check", action="store_true", help="flag translation mismatches with a second model")
+    p.add_argument("--check-llm", metavar="MODEL", default=DEFAULT_CHECK_LLM, help="default %(default)s")
+    p.add_argument("--lang", choices=_LANGS, default="auto", help="default auto (applies to every input in the run)")
+    p.add_argument("--cantonese-style", choices=["yale", "jyutping"], default="yale", help="default %(default)s")
+    p.add_argument("--out", metavar="DIR", help="default: next to each input file")
+    p.add_argument("--no-romaji", action="store_true", help="skip the romanization track")
+    p.add_argument("--no-translate", action="store_true", help="skip the English track")
+    p.add_argument("--llm", metavar="MODEL", default=DEFAULT_LLM, help="default %(default)s")
+    p.add_argument("--ollama-url", metavar="URL", default=DEFAULT_OLLAMA_URL, help="default %(default)s")
+    p.add_argument("--whisper-model", metavar="NAME", default=DEFAULT_WHISPER, help="default %(default)s")
+    p.add_argument("--overwrite", action="store_true", help="replace existing outputs (otherwise skip that input)")
+    p.add_argument("--quiet", action="store_true", help="hide progress bars; keep warnings and errors")
+    return p
+
+
+def _setup_parser() -> argparse.ArgumentParser:
+    p = _Parser(prog="kanagul setup", description="Download the models and check ffmpeg and Ollama.")
+    p.add_argument("--verify", action="store_true", help="re-check the SHA-256 of the downloaded files; download nothing")
+    return p
+
+
+def _is_local_url(url: str) -> bool:
+    try:
+        host = urlparse(url).hostname
+    except ValueError:
+        return False
+    return host is not None and host.lower() in _LOCAL_HOSTS
+
+
+# ------------------------------------------------------------------ checks
+
+
+def _model_present(name: str) -> bool:
+    """Cheap preflight: every file of the model exists. The SHA-256 check happens once,
+    in the engine constructor (model_store.ensure_present), not here."""
+    folder = model_store.model_path(name)
+    return all((folder / rel).is_file() for rel in model_store.MANIFESTS[name].files)
+
+
+def _ollama_client(url: str):
+    from kanagul.ollama_client import OllamaClient
+
+    return OllamaClient(base_url=url)
+
+
+def _has_model(installed: dict[str, int], name: str) -> bool:
+    return name in installed or (":" not in name and f"{name}:latest" in installed)
+
+
+def _ffmpeg_problem() -> str | None:
+    missing = [t for t in ("ffmpeg", "ffprobe") if shutil.which(t) is None]
+    if missing:
+        return f"{' and '.join(missing)} not found on PATH. Install ffmpeg (e.g. 'winget install Gyan.FFmpeg') and reopen the terminal."
+    return None
+
+
+def _music_possible(args: argparse.Namespace, inputs: list[Path]) -> bool:
+    return bool(args.music or args.lyrics or any(find_sidecars(m).lyrics for m in inputs))
+
+
+def _ollama_needed_models(args: argparse.Namespace) -> list[str]:
+    return ([] if args.no_translate else [args.llm]) + ([args.check_llm] if args.check else [])
+
+
+def _check_ollama(url: str, models: list[str]) -> str | None:
+    if not models:
+        return None
+    try:
+        installed = _ollama_client(url).list_models()
+    except OllamaUnavailable:
+        return f"Ollama is not running at {url}. Start it, or use --no-translate to skip the English track."
+    for model in models:
+        if not _has_model(installed, model):
+            return f"Ollama does not have the model {model}. Install it with: ollama pull {model}"
+    return None
+
+
+# ------------------------------------------------------------------ engines
+
+
+def _hinted(factory):
+    """Wrap an engine constructor so a model failure says what to do about it."""
+
+    def build():
+        try:
+            return factory()
+        except (model_store.ModelMissing, model_store.ModelCorrupt) as e:
+            raise type(e)(f"{e}. Repair the model files: {_SETUP_HINT}") from e
+
+    return build
+
+
+def _build_engines(ollama_url: str):
+    from kanagul import audio
+    from kanagul.pipeline import Engines
+
+    def transcriber():
+        from kanagul.transcribe import Transcriber
+
+        return Transcriber()
+
+    def separator():
+        from kanagul.separate import VocalSeparator
+
+        return VocalSeparator()
+
+    def energy(path: Path):
+        from kanagul.separate import VocalEnergy
+
+        return VocalEnergy(path)
+
+    from kanagul.ollama_client import OllamaClient
+
+    return Engines(
+        transcriber_factory=_hinted(transcriber),
+        separator_factory=_hinted(separator),
+        energy_factory=energy,
+        ollama=OllamaClient(base_url=ollama_url),
+        audio=audio,
+        sleep=time.sleep,
+    )
+
+
+# ------------------------------------------------------------------ run
+
+
+def _run(argv: list[str]) -> int:
+    args = _run_parser().parse_args(argv)
+    if args.version:
+        print(f"kanagul {__version__}")
+        return EXIT_OK
+    if not args.inputs:
+        raise UsageError("no inputs given (try 'kanagul --help')")
+    if f"{_WHISPER_MANIFEST_PREFIX}{args.whisper_model}" not in model_store.MANIFESTS:
+        known = ", ".join(n[len(_WHISPER_MANIFEST_PREFIX):] for n in model_store.MANIFESTS if n.startswith(_WHISPER_MANIFEST_PREFIX))
+        raise UsageError(f"unknown --whisper-model '{args.whisper_model}' (available: {known})")
+    explicit = [(flag, getattr(args, dest)) for flag, dest in (("--lyrics", "lyrics"), ("--translation", "translation"), ("--roman", "roman"))]
+    explicit = [(flag, Path(v)) for flag, v in explicit if v]
+    for flag, path in explicit:
+        if len(args.inputs) != 1:
+            raise UsageError(f"{flag} works with exactly one input file")
+        if not path.is_file():
+            raise UsageError(f"{flag} file not found: {path}")
+    try:
+        inputs = expand_inputs(args.inputs)
+    except InputError as e:
+        raise UsageError(str(e)) from e
+    if explicit and len(inputs) != 1:
+        raise UsageError(f"{explicit[0][0]} works with exactly one input file")
+    if not inputs:
+        raise UsageError("no media files found in the inputs")
+
+    if not _is_local_url(args.ollama_url):
+        _eprint(f"warning: --ollama-url {args.ollama_url} is not local; your transcripts and lyrics will leave the machine.")
+    os.environ["HF_HUB_OFFLINE"] = "1"  # before anything imports faster-whisper or huggingface_hub
+
+    problem = _ffmpeg_problem()
+    if problem:
+        _eprint(f"error: {problem}")
+        return EXIT_USAGE
+    needed = [f"{_WHISPER_MANIFEST_PREFIX}{args.whisper_model}"] + ([_DEMUCS] if _music_possible(args, inputs) else [])
+    for name in needed:
+        if not _model_present(name):
+            _eprint(f"error: model '{name}' is missing; {_SETUP_HINT}")
+            return EXIT_USAGE
+    problem = _check_ollama(args.ollama_url, _ollama_needed_models(args))
+    if problem:
+        _eprint(f"error: {problem}")
+        return EXIT_USAGE
+
+    from kanagul import pipeline
+
+    opts = pipeline.RunOptions(
+        music=args.music,
+        lyrics=Path(args.lyrics) if args.lyrics else None,
+        translation=Path(args.translation) if args.translation else None,
+        roman=Path(args.roman) if args.roman else None,
+        realign=args.realign,
+        check=args.check,
+        check_llm=args.check_llm,
+        lang=None if args.lang == "auto" else args.lang,
+        cantonese_style=args.cantonese_style,
+        out=Path(args.out) if args.out else None,
+        no_romaji=args.no_romaji,
+        no_translate=args.no_translate,
+        llm=args.llm,
+        ollama_url=args.ollama_url,
+        whisper_model=args.whisper_model,
+        overwrite=args.overwrite,
+        quiet=args.quiet,
+    )
+    ui = Ui(quiet=args.quiet)
+    started = time.monotonic()
+    try:
+        results = pipeline.run(inputs, opts, _build_engines(args.ollama_url), ui)
+    except KeyboardInterrupt:
+        ui.close()
+        _eprint("interrupted")
+        return EXIT_INTERRUPTED
+    finally:
+        ui.close()
+    ui.summary(results, time.monotonic() - started)
+    return EXIT_FAILED if any(r.status == "failed" for r in results) else EXIT_OK
+
+
+# ------------------------------------------------------------------ setup
+
+
+def _download_progress(name: str):
+    last = [-1]
+
+    def report(done: int, total: int) -> None:
+        if total:
+            pct = done * 100 // total // 10 * 10
+            if pct != last[0]:
+                last[0] = pct
+                print(f"  {name}: {pct}%", flush=True)
+
+    return report
+
+
+def _setup(args: argparse.Namespace) -> int:
+    problems = 0
+    problem = _ffmpeg_problem()
+    if problem:
+        _eprint(f"error: {problem}")
+        problems += 1
+    else:
+        print("ffmpeg: ok")
+
+    if args.verify:
+        os.environ["HF_HUB_OFFLINE"] = "1"
+    for name in model_store.MANIFESTS:
+        try:
+            if args.verify:
+                bad = model_store.verify(name)
+                if bad:
+                    _eprint(f"error: {name}: missing or failed SHA-256: {', '.join(bad)}; {_SETUP_HINT}")
+                    problems += 1
+                else:
+                    print(f"{name}: ok")
+            else:
+                print(f"{name}: downloading (pinned revision, SHA-256 checked)...", flush=True)
+                model_store.download(name, _download_progress(name))
+                print(f"{name}: ok")
+        except Exception as e:
+            _eprint(f"error: {name}: {e}")
+            problems += 1
+
+    url = DEFAULT_OLLAMA_URL
+    try:
+        installed = _ollama_client(url).list_models()
+    except OllamaUnavailable:
+        _eprint(f"error: Ollama is not running at {url}. Install and start it from https://ollama.com")
+        problems += 1
+    else:
+        if _has_model(installed, DEFAULT_LLM):
+            print(f"ollama {DEFAULT_LLM}: ok")
+        else:
+            _eprint(f"error: Ollama does not have {DEFAULT_LLM}. Install it with: ollama pull {DEFAULT_LLM}")
+            problems += 1
+        if _has_model(installed, DEFAULT_CHECK_LLM):
+            print(f"ollama {DEFAULT_CHECK_LLM}: ok")
+        else:
+            print(f"notice: {DEFAULT_CHECK_LLM} is only needed for --check. Install it with: ollama pull {DEFAULT_CHECK_LLM}")
+    return EXIT_USAGE if problems else EXIT_OK
+
+
+# ------------------------------------------------------------------ entry
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="kanagul")
-    parser.add_argument("--version", action="store_true", help="print the version and exit")
-    args = parser.parse_args(argv)
-    if args.version:
-        print(f"kanagul {__version__}")
-    return 0
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        if argv and argv[0] == "setup" and not Path("setup").exists():
+            return _setup(_setup_parser().parse_args(argv[1:]))
+        return _run(argv)
+    except UsageError as e:
+        _eprint(f"kanagul: error: {e}")
+        return EXIT_USAGE
+    except KeyboardInterrupt:
+        _eprint("interrupted")
+        return EXIT_INTERRUPTED

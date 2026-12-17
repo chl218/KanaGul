@@ -15,6 +15,7 @@ dependencies = [
     "httpx>=0.29.0",
     "huggingface-hub>=2.7.0",
     "numpy>=2.5.5",
+    "rich>=15.0.0",
     "soundfile>=0.14.0",
     "stable-ts>=2.19.1",
     "torch>=2.11.0",
