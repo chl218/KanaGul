@@ -5,7 +5,12 @@ from pathlib import Path
 from kanagul.models import Caption, Flag, FlagReason, Lang, TrackKind
 from kanagul.srt import format_timestamp
 
-_CHECK_REASONS = {FlagReason.CHECK_MISMATCH, FlagReason.CHECK_FAILED}
+_CHECK_REASONS = {
+    FlagReason.CHECK_MISMATCH,
+    FlagReason.CHECK_FAILED,
+    FlagReason.PERSPECTIVE_FLIP,
+    FlagReason.STIFF_ENGLISH,
+}
 
 
 def _flat(text: str) -> str:

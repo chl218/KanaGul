@@ -39,6 +39,15 @@ def write_srt(path: Path, captions: list[Caption], offset_s: float = 0.0) -> Non
     path.write_text(render_srt(captions), encoding="utf-8", newline="")
 
 
+def apply_lyric_marks(captions: list[Caption], style: str) -> list[Caption]:
+    """Wrap each caption as a sung line: `notes` gives ♪ … ♪, `italic` gives <i>…</i>, `none` leaves it."""
+    if style == "notes":
+        return [Caption(c.start, c.end, f"\u266a {c.text} \u266a") for c in captions]
+    if style == "italic":
+        return [Caption(c.start, c.end, f"<i>{c.text}</i>") for c in captions]
+    return captions
+
+
 _TIMELINE_START = re.compile(r"(\d{1,2}):([0-5]\d):([0-5]\d)(?:\.(\d{1,3}))?")
 
 

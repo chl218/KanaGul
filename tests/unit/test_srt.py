@@ -50,3 +50,13 @@ def test_parse_srt_round_trips_render_srt():
     assert parse_srt(render_srt(caps)) == caps
     assert parse_srt("\ufeff" + render_srt(caps).replace("\r\n", "\n")) == caps
     assert parse_srt("") == []
+
+
+def test_apply_lyric_marks():
+    from kanagul.srt import apply_lyric_marks
+
+    caps = [Caption(0, 1, "One"), Caption(1, 2, "Two\nlines")]
+    assert apply_lyric_marks(caps, "none") == caps
+    assert [c.text for c in apply_lyric_marks(caps, "notes")] == ["\u266a One \u266a", "\u266a Two\nlines \u266a"]
+    assert [c.text for c in apply_lyric_marks(caps, "italic")] == ["<i>One</i>", "<i>Two\nlines</i>"]
+    assert [(c.start, c.end) for c in apply_lyric_marks(caps, "notes")] == [(0, 1), (1, 2)]

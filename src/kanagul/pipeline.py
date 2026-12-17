@@ -38,10 +38,10 @@ from kanagul.scripts import detect_text_language
 from kanagul.segment import build_captions, native_limits, wrap_text
 from kanagul.sources import find_sibling_text, find_sidecars, read_lines, split_bilingual_txt, split_trilingual_txt
 from kanagul.sources import pair_published
-from kanagul.srt import format_timestamp, write_srt
+from kanagul.srt import apply_lyric_marks, format_timestamp, write_srt
 from kanagul.report import write_report
 from kanagul.transcribe import AlignedLine, Transcript, fill_unplaced, normalize_for_match
-from kanagul.translate import translate_captions
+from kanagul.translate import reading_speed_flags, translate_captions
 
 Energy = Callable[[float, float], float]
 Status = Literal["ok", "skipped", "failed"]
@@ -125,6 +125,7 @@ class RunOptions:
     whisper_model: str = "large-v3"
     overwrite: bool = False
     quiet: bool = False
+    lyric_marks: Literal["none", "notes", "italic"] = "none"  # English track of songs, at write time
     timeline_start_s: float = 3600.0  # added to SRT times at write time only
 
 
@@ -177,12 +178,14 @@ class _SwitchRetry:
         self._sleep = sleep
         self._warm: str | None = None
 
-    def chat_json(self, model: str, system: str, user: str, temperature: float = 0.2) -> str:
+    def chat_json(
+        self, model: str, system: str, user: str, temperature: float = 0.2, schema: dict | None = None
+    ) -> str:
         if model == self._warm:
-            return self._inner.chat_json(model, system, user, temperature)
+            return self._inner.chat_json(model, system, user, temperature, schema)
         for attempt in range(_SWITCH_TRIES):
             try:
-                reply = self._inner.chat_json(model, system, user, temperature)
+                reply = self._inner.chat_json(model, system, user, temperature, schema)
             except OllamaUnavailable:
                 if attempt == _SWITCH_TRIES - 1:
                     raise
@@ -585,7 +588,9 @@ def _stage_english(job: FileJob, rt: _Runtime) -> None:
     job.sources[TrackKind.EN] = job.pub_en.source if job.pub_en and any(job.en_published) else "generated"
     job.en_plain = texts
     job.en = _derived(job, texts)
-    write_srt(job.srt_path(TrackKind.EN, rt.opts), job.en, rt.opts.timeline_start_s)
+    job.flags += reading_speed_flags(job.native, job.en)
+    marked = apply_lyric_marks(job.en, rt.opts.lyric_marks) if job.music else job.en
+    write_srt(job.srt_path(TrackKind.EN, rt.opts), marked, rt.opts.timeline_start_s)
 
 
 def _stage_check(job: FileJob, rt: _Runtime) -> None:
@@ -596,7 +601,7 @@ def _stage_check(job: FileJob, rt: _Runtime) -> None:
     plain_caps = [Caption(c.start, c.end, t) for c, t in zip(job.native, job.plain)]
     job.flags += check_translations(
         rt.chat, rt.opts.check_llm, plain_caps, job.en_plain, skip,
-        lambda done, total: rt.ui.progress(media, done, total),
+        lambda done, total: rt.ui.progress(media, done, total), job.mode,
     )  # fmt: skip
     job.checked = True
 

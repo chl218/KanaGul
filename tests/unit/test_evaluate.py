@@ -311,7 +311,7 @@ class _Client:
         self.replies = list(replies)
         self.calls = 0
 
-    def chat_json(self, model, system, user, temperature=0.2):
+    def chat_json(self, model, system, user, temperature=0.2, schema=None):
         self.calls += 1
         r = self.replies.pop(0)
         if isinstance(r, Exception):
@@ -452,7 +452,7 @@ class _AutoClient:
     def __init__(self):
         self.unloaded = []
 
-    def chat_json(self, model, system, user, temperature=0.2):
+    def chat_json(self, model, system, user, temperature=0.2, schema=None):
         count = user.count("A: ")
         return json.dumps({"results": [_entry(n) for n in range(1, count + 1)]})
 

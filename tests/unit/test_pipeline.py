@@ -85,6 +85,7 @@ class FakeOllama:
         self.check_calls: list[str] = []
         self.unloaded: list[str] = []
         self.attempts = 0
+        self.items = 0
 
     def list_models(self):
         assert not self.forbid, "Ollama must not be called"
@@ -95,7 +96,7 @@ class FakeOllama:
         self.events.append(f"unload:{model}")
         self.unloaded.append(model)
 
-    def chat_json(self, model, system, user, temperature=0.2):
+    def chat_json(self, model, system, user, temperature=0.2, schema=None):
         assert not self.forbid, "Ollama must not be called"
         self.attempts += 1
         if self.attempts <= self.fail_first:
@@ -103,12 +104,18 @@ class FakeOllama:
         if self.crash:
             raise self.crash
         ids = [int(m) for m in re.findall(r"^\[(\d+)\]", user, re.M)]
+        if '"summary"' in system:  # the whole-song meaning pass of music mode
+            return json.dumps({"summary": "A song.", "perspective": "I to you", "notes": []})
         if '"translations"' in system:
             self.events.append("translate")
             if self.audio is not None:
                 self.events.append(f"tmp-alive:{all(d.parent.is_dir() for d in self.audio.dsts)}")
             self.translate_calls.append(user)
-            return json.dumps({"translations": [{"n": n, "en": f"T{n}"} for n in ids]})
+            out = []
+            for n in ids:  # requests number their items from 1, so the fake counts items itself
+                self.items += 1
+                out.append({"n": n, "en": f"T{self.items}"})
+            return json.dumps({"translations": out})
         self.events.append("check")
         self.check_calls.append(user)
         return json.dumps({"results": [{"n": n, "ok": True, "reason": ""} for n in ids]})
@@ -488,9 +495,9 @@ def test_check_skips_published_indices_by_caption_number(tmp_path):
     [res] = rig.run([m], check=True)
     assert res.status == "ok"
     assert texts(tmp_path / "song.ja-en.srt")[0] == "Hello"
-    assert len(rig.ollama.check_calls) == 1
-    numbered = re.findall(r"^\[(\d+)\]", rig.ollama.check_calls[0], re.M)
-    assert numbered == ["2", "3"]  # caption 1 is published; numbers are 1-based
+    sent = "\n".join(rig.ollama.check_calls)
+    assert "こんにちは" not in sent  # caption 1 is published, so it is not checked
+    assert "世界" in sent and "愛" in sent
 
 
 def test_guessed_lines_are_clamped_to_music_max(tmp_path):
@@ -710,3 +717,33 @@ def test_zero_timeline_start_gives_zero_based_srts_and_no_note(tmp_path):
     Rig().run([m], timeline_start_s=0.0)
     assert _first_times(tmp_path / "song.ja.srt")[:2] == ["00:00:00,000", "00:00:10,000"]
     assert "offset by" not in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+
+
+def test_lyric_marks_wrap_the_english_track_only_in_songs(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    Rig().run([m], lyric_marks="notes", timeline_start_s=0.0)
+    assert all(t.startswith("\u266a ") and t.endswith(" \u266a") for t in texts(tmp_path / "song.ja-en.srt"))
+    assert not any("\u266a" in t for t in texts(tmp_path / "song.ja.srt") + texts(tmp_path / "song.ja-romaji.srt"))
+    Rig().run([m], lyric_marks="italic", overwrite=True, timeline_start_s=0.0)
+    assert all(t.startswith("<i>") and t.endswith("</i>") for t in texts(tmp_path / "song.ja-en.srt"))
+
+
+class _LongEnglishOllama(FakeOllama):
+    def chat_json(self, model, system, user, temperature=0.2, schema=None):
+        if '"translations"' in system:
+            ids = [int(m) for m in re.findall(r"^\[(\d+)\]", user, re.M)]
+            return json.dumps({"translations": [{"n": n, "en": "the rain keeps falling on us all."} for n in ids]})
+        return super().chat_json(model, system, user, temperature, schema)
+
+
+def test_english_track_is_formatted_and_reading_speed_flagged(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text("[00:00.00]こんにちは\n[00:00.60]世界\n[00:20.00]さよなら\n", encoding="utf-8")
+    rig = Rig(ollama=_LongEnglishOllama())
+    [res] = rig.run([m], timeline_start_s=0.0)
+    assert res.status == "ok"
+    assert texts(tmp_path / "song.ja-en.srt") == ["The rain keeps falling on us all"] * 3
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert report.count("reading speed above 20 characters per second") == 1
+    assert "00:00:00,000  [en]  reading speed" in report

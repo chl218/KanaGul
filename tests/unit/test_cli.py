@@ -399,3 +399,10 @@ def test_bad_timeline_start_is_usage_error(env, capsys, bad):
     assert cli.main([str(env["media"]), "--timeline-start", bad]) == 2
     assert "--timeline-start" in capsys.readouterr().err
     assert env["runs"] == []
+
+
+def test_lyric_marks_option(env, capsys):
+    cli.main([str(env["media"])])
+    cli.main([str(env["media"]), "--lyric-marks", "italic"])
+    assert [r[1].lyric_marks for r in env["runs"]] == ["none", "italic"]
+    assert cli.main([str(env["media"]), "--lyric-marks", "bold"]) == 2

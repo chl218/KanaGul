@@ -34,8 +34,13 @@ kanagul "song.mp3" --realign                # re-time the .lrc lyrics against th
 kanagul "C:\music\album"                   # every media file in a folder (one level)
 kanagul "*.mp3" --out subs --overwrite
 kanagul "song.mp3" --check                  # second model flags translation mismatches
+kanagul "song.mp3" --music --lyric-marks notes   # English track as ♪ line ♪ (or italic: <i>line</i>)
 kanagul "talk.mp4" --lang ja --no-translate
 ```
+
+`--lyric-marks none|notes|italic` (default `none`) marks each English caption of a song as a
+sung line, at write time and on the English track only. `italic` writes `<i>...</i>`; check
+once in Resolve that its SRT import shows it as italics.
 
 Outputs go next to each input (or into `--out`): `<stem>.<lang>.srt`, `<stem>.<lang>-romaji.srt`
 (`-pinyin` for Mandarin, `-yale` or `-jyutping` for Cantonese) and `<stem>.<lang>-en.srt`, plus
@@ -156,6 +161,13 @@ torchaudio has no 2.13 Windows build, so 2.11.0+cu126 is used (kanagul needs onl
   1 h file in about 75 s with a host peak working set of about 2.9 GB.
 
 ## Translation quality notes
+
+Songs are translated by stanza (a vocal gap of 2 s or more starts one, at most 12 captions),
+after a whole-song pass that records the story, the perspective and notes on idioms. Replies
+are requested as structured JSON with exactly one item per line, validated by item number; a
+missing item is retried once inside its stanza. English captions above 20 characters per
+second are flagged `reading speed` in the report, and `--check` also flags perspective changes
+and stiff English.
 
 `scripts/translation_probe.py <song.lrc> <bilingual.txt>` (dev-only) translates a sample
 `.lrc` with `qwen3.5:9b` in music mode, matches each caption to a published English line

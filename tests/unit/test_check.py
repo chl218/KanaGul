@@ -8,10 +8,12 @@ from kanagul.check import check_translations
 class FakeClient:
     def __init__(self, script):
         self.calls: list[tuple[str, str]] = []
+        self.meta: list[dict] = []
         self.script = script
 
-    def chat_json(self, model, system, user, temperature=0.2):
+    def chat_json(self, model, system, user, temperature=0.2, schema=None):
         self.calls.append((system, user))
+        self.meta.append({"temperature": temperature, "schema": schema})
         out = self.script(len(self.calls), system, user)
         if isinstance(out, Exception):
             raise out
@@ -24,6 +26,12 @@ def numbered_ids(user: str) -> list[int]:
 
 def results(items) -> str:
     return json.dumps({"results": [{"n": n, "ok": ok, "reason": r} for n, ok, r in items]})
+
+
+def full(items) -> str:
+    return json.dumps(
+        {"results": [{"n": n, "ok": True, "reason": "", "perspective_flip": f, "stiff": st} for n, f, st in items]}
+    )
 
 
 def caps(n):
@@ -48,19 +56,67 @@ def test_check_flags_mismatch_and_skips():
     assert english == ["Hello", "Hello", "Sky"]
 
     client2 = FakeClient(script)
-    assert check_translations(client2, "m", caps(3), english, {2}) == []
-    assert 2 not in numbered_ids(client2.calls[0][1])
-    assert numbered_ids(client2.calls[0][1]) == [1, 3]
+    flags2 = check_translations(client2, "m", caps(3), english, {2})
+    assert numbered_ids(client2.calls[0][1]) == [1, 2]  # numbered per request, caption 2 is left out
+    assert "歌2" not in client2.calls[0][1] and "歌3" in client2.calls[0][1]
+    assert [(f.time, f.text) for f in flags2] == [(2.0, "歌3")]  # request item 2 maps back to caption 3
 
 
-def test_check_batches_with_context():
+def test_check_batches_numbered_from_1_without_context_lines():
     client = FakeClient(all_ok)
     batches = []
     check_translations(client, "m", caps(25), ["x"] * 25, set(), on_batch=lambda b, t: batches.append((b, t)))
-    assert [len(numbered_ids(u)) for _, u in client.calls] == [20, 5]
-    assert sum(1 for line in client.calls[0][1].splitlines() if line.startswith("context:")) == 5
-    assert sum(1 for line in client.calls[1][1].splitlines() if line.startswith("context:")) == 5
+    assert [numbered_ids(u) for _, u in client.calls] == [list(range(1, 21)), list(range(1, 6))]
+    assert not any(line.startswith("context:") for _, u in client.calls for line in u.splitlines())
     assert batches == [(1, 2), (2, 2)]
+    schema = client.meta[0]["schema"]["properties"]["results"]
+    assert schema["minItems"] == schema["maxItems"] == 20
+    assert {"perspective_flip", "stiff"} <= set(schema["items"]["properties"])
+
+
+def test_check_music_mode_checks_by_stanza_and_maps_back():
+    cs = [Caption(0, 1, "歌1"), Caption(1, 2, "歌2"), Caption(10, 11, "歌3")]
+
+    def script(call_no, system, user):
+        ids = numbered_ids(user)
+        return results([(n, not (call_no == 2 and n == 1), "off") for n in ids])
+
+    client = FakeClient(script)
+    flags = check_translations(client, "m", cs, ["a", "b", "c"], set(), mode="music")
+    assert [numbered_ids(u) for _, u in client.calls] == [[1, 2], [1]]
+    assert [(f.time, f.reason, f.text) for f in flags] == [(10, FlagReason.CHECK_MISMATCH, "歌3")]
+
+
+def test_check_perspective_and_stiff_flags_in_music_mode():
+    def script(call_no, system, user):
+        return full([(1, True, False), (2, False, True), (3, True, True)])
+
+    flags = check_translations(FakeClient(script), "m", caps(3), ["a", "b", "c"], set(), mode="music")
+    assert [(f.time, f.reason, f.track) for f in flags] == [
+        (0.0, FlagReason.PERSPECTIVE_FLIP, TrackKind.EN),
+        (1.0, FlagReason.STIFF_ENGLISH, TrackKind.EN),
+        (2.0, FlagReason.PERSPECTIVE_FLIP, TrackKind.EN),
+        (2.0, FlagReason.STIFF_ENGLISH, TrackKind.EN),
+    ]
+    assert check_translations(FakeClient(script), "m", caps(3), ["a", "b", "c"], set()) == []  # speech: not asked
+
+
+def test_check_prompt_has_ambiguity_rule():
+    client = FakeClient(all_ok)
+    check_translations(client, "m", caps(1), ["x"], set())
+    system = client.calls[0][0].lower()
+    for word in ("subject", "pronoun", "gender", "number", "perspective_flip", "stiff"):
+        assert word in system
+
+
+def test_check_partial_reply_retries_only_missing():
+    def script(call_no, system, user):
+        return results([(1, True, "")]) if call_no == 1 else results([(n, True, "") for n in numbered_ids(user)])
+
+    client = FakeClient(script)
+    assert check_translations(client, "m", caps(3), ["a", "b", "c"], set()) == []
+    assert numbered_ids(client.calls[1][1]) == [2, 3]
+    assert client.meta[1]["temperature"] == 0.1
 
 
 def test_check_prompt_treats_captions_as_data():

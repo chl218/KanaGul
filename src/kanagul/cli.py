@@ -87,6 +87,8 @@ def _run_parser() -> argparse.ArgumentParser:
     p.add_argument("--overwrite", action="store_true", help="replace existing outputs (otherwise skip that input)")
     p.add_argument("--timeline-start", metavar="TIMECODE", default=DEFAULT_TIMELINE_START,
                    help="Resolve timeline start added to every SRT time, HH:MM:SS[.mmm] or 0 (default %(default)s)")
+    p.add_argument("--lyric-marks", choices=["none", "notes", "italic"], default="none",
+                   help="mark sung English lines of songs: notes = \u266a text \u266a, italic = <i>text</i> (default %(default)s)")
     p.add_argument("--quiet", action="store_true", help="hide progress bars; keep warnings and errors")
     return p
 
@@ -285,6 +287,7 @@ def _run(argv: list[str]) -> int:
         whisper_model=args.whisper_model,
         overwrite=args.overwrite,
         quiet=args.quiet,
+        lyric_marks=args.lyric_marks,
         timeline_start_s=timeline_start,
     )
     ui = Ui(quiet=args.quiet)
