@@ -1,0 +1,523 @@
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from kanagul.audio import MediaError
+from kanagul.config import MAX_CAPTION_MUSIC_S, PHASED_MODEL_BYTES
+from kanagul.models import Word, TrackKind
+from kanagul.ollama_client import OllamaUnavailable
+from kanagul.pipeline import Engines, RunOptions, existing_outputs, needs_phased, run
+from kanagul.transcribe import AlignedLine, Transcript
+
+JA_WORDS = [
+    Word(0.0, 1.0, "こんにちは", 0.9),
+    Word(2.0, 3.0, "世界", 0.9),
+    Word(4.0, 5.0, "さようなら", 0.9),
+]
+
+
+class FakeAudio:
+    def __init__(self, durations=None):
+        self.durations = durations or {}
+        self.dsts: list[Path] = []
+
+    def probe_duration(self, src):
+        d = self.durations.get(src.name, 60.0)
+        if isinstance(d, Exception):
+            raise d
+        return d
+
+    def extract_audio(self, src, dst, rate, channels):
+        self.dsts.append(dst)
+        return dst
+
+
+class FakeTranscriber:
+    def __init__(self, events, lang="ja", words=None, aligned=None):
+        self.events = events
+        self.lang = lang
+        self.words = JA_WORDS if words is None else words
+        self.aligned = aligned
+        self.detect_calls = 0
+        self.align_calls: list[list[str]] = []
+
+    def detect_language(self, wav16):
+        self.detect_calls += 1
+        return self.lang
+
+    def transcribe(self, wav16, lang, vad, on_progress):
+        self.events.append("transcribe")
+        on_progress(1.0)
+        return Transcript(lang, list(self.words), [(2.0, 3.0, "世界")])
+
+    def align(self, wav16, lines, lang):
+        self.align_calls.append(list(lines))
+        if self.aligned is not None:
+            return self.aligned
+        return [AlignedLine(i * 3.0, i * 3.0 + 2.0, 0.9) for i in range(len(lines))]
+
+    def close(self):
+        self.events.append("close")
+
+
+class FakeSeparator:
+    def __init__(self):
+        self.closed = False
+
+    def separate(self, wav44, out_dir):
+        return out_dir / "vocals.wav"
+
+    def close(self):
+        self.closed = True
+
+
+class FakeOllama:
+    def __init__(self, events=None, sizes=None, fail_first=0, crash=None, forbid=False, audio=None):
+        self.events = events if events is not None else []
+        self.sizes = sizes or {}
+        self.fail_first = fail_first
+        self.crash = crash
+        self.forbid = forbid
+        self.audio = audio
+        self.translate_calls: list[str] = []
+        self.check_calls: list[str] = []
+        self.unloaded: list[str] = []
+        self.attempts = 0
+
+    def list_models(self):
+        assert not self.forbid, "Ollama must not be called"
+        return self.sizes
+
+    def unload(self, model):
+        assert not self.forbid
+        self.events.append(f"unload:{model}")
+        self.unloaded.append(model)
+
+    def chat_json(self, model, system, user, temperature=0.2):
+        assert not self.forbid, "Ollama must not be called"
+        self.attempts += 1
+        if self.attempts <= self.fail_first:
+            raise OllamaUnavailable("HTTP 500")
+        if self.crash:
+            raise self.crash
+        ids = [int(m) for m in re.findall(r"^\[(\d+)\]", user, re.M)]
+        if '"translations"' in system:
+            self.events.append("translate")
+            if self.audio is not None:
+                self.events.append(f"tmp-alive:{all(d.parent.is_dir() for d in self.audio.dsts)}")
+            self.translate_calls.append(user)
+            return json.dumps({"translations": [{"n": n, "en": f"T{n}"} for n in ids]})
+        self.events.append("check")
+        self.check_calls.append(user)
+        return json.dumps({"results": [{"n": n, "ok": True, "reason": ""} for n in ids]})
+
+
+class FakeUi:
+    def __init__(self):
+        self.warnings: list[str] = []
+        self.finished = []
+        self.stages: list[str] = []
+
+    def file_start(self, media, index, total):
+        pass
+
+    def stage(self, media, name):
+        self.stages.append(name)
+
+    def progress(self, media, done, total):
+        pass
+
+    def file_finish(self, result):
+        self.finished.append(result)
+
+    def warn(self, message):
+        self.warnings.append(message)
+
+
+def make_opts(**kw):
+    base = dict(
+        music=False, lyrics=None, translation=None, roman=None, realign=False, check=False,
+        check_llm="gpt-oss:20b", lang=None, cantonese_style="yale", out=None, no_romaji=False,
+        no_translate=False, llm="qwen3.5:9b", ollama_url="http://localhost:11434",
+        whisper_model="large-v3", overwrite=False, quiet=True,
+    )  # fmt: skip
+    base.update(kw)
+    return RunOptions(**base)
+
+
+class Rig:
+    def __init__(self, **kw):
+        self.events = []
+        self.audio = kw.pop("audio", None) or FakeAudio()
+        self.transcriber = kw.pop("transcriber", None) or FakeTranscriber(self.events)
+        self.ollama = kw.pop("ollama", None) or FakeOllama(self.events, audio=self.audio)
+        self.separator = FakeSeparator()
+        self.sleeps: list[float] = []
+        self.factory_calls = 0
+        self.ui = FakeUi()
+
+    def engines(self):
+        def tf():
+            self.factory_calls += 1
+            return self.transcriber
+
+        return Engines(
+            transcriber_factory=tf,
+            separator_factory=lambda: self.separator,
+            energy_factory=lambda p: (lambda s, e: -20.0),
+            ollama=self.ollama,
+            audio=self.audio,
+            sleep=self.sleeps.append,
+        )
+
+    def run(self, inputs, **opt_kw):
+        return run(inputs, make_opts(**opt_kw), self.engines(), self.ui)
+
+
+def media(tmp_path, name="song.mp3"):
+    p = tmp_path / name
+    p.write_bytes(b"x")
+    return p
+
+
+def srt_blocks(path: Path):
+    text = path.read_bytes().decode("utf-8")
+    return [b.split("\r\n") for b in text.strip().split("\r\n\r\n")]
+
+
+def timing_lines(path: Path):
+    return [b[1] for b in srt_blocks(path)]
+
+
+def texts(path: Path):
+    return ["\n".join(b[2:]) for b in srt_blocks(path)]
+
+
+def test_japanese_transcription_writes_three_matched_tracks(tmp_path):
+    m = media(tmp_path)
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.status == "ok" and res.lang == "ja"
+    assert res.sources == {TrackKind.NATIVE: "transcribed", TrackKind.ROMAN: "generated", TrackKind.EN: "generated"}
+    for suffix in ("ja", "ja-romaji", "ja-en"):
+        assert (tmp_path / f"song.{suffix}.srt").exists()
+    assert (tmp_path / "song.kanagul-report.txt").exists()
+    native = timing_lines(tmp_path / "song.ja.srt")
+    assert len(native) == 3 == res.captions
+    assert timing_lines(tmp_path / "song.ja-romaji.srt") == native
+    assert timing_lines(tmp_path / "song.ja-en.srt") == native
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", "T3"]
+    assert texts(tmp_path / "song.ja-romaji.srt")[0].startswith("konnichi")
+
+
+def test_lrc_with_published_translation_uses_it_verbatim(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text("[00:00.00]こんにちは\n[00:10.00]世界\n", encoding="utf-8")
+    (tmp_path / "song.en.txt").write_text("Hello there\nThe world\n", encoding="utf-8")
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.status == "ok"
+    assert res.sources[TrackKind.NATIVE] == "lrc"
+    assert res.sources[TrackKind.EN] == "published"
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello there", "The world"]
+    assert rig.ollama.translate_calls == []
+    assert rig.transcriber.detect_calls == 0
+
+
+def test_published_count_mismatch_falls_back_and_reports(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text("[00:00.00]こんにちは\n[00:10.00]世界\n", encoding="utf-8")
+    (tmp_path / "song.en.txt").write_text("only one\n", encoding="utf-8")
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.sources[TrackKind.EN] == "generated"
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2"]
+    assert "published file ignored" in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+
+
+def test_published_roman_file_is_used(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.txt").write_text("こんにちは\n世界\n", encoding="utf-8")
+    (tmp_path / "song.roman.txt").write_text("kon\nsekai\n", encoding="utf-8")
+    [res] = Rig().run([m])
+    assert res.sources[TrackKind.ROMAN] == "published"
+    assert texts(tmp_path / "song.ja-romaji.srt") == ["kon", "sekai"]
+
+
+def test_bilingual_lrc_translation_used(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(
+        "[00:00.00]こんにちは\n[00:00.00]Hello\n[00:10.00]世界\n[00:10.00]World\n", encoding="utf-8"
+    )
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.sources[TrackKind.EN] == "lrc-embedded"
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "World"]
+    assert rig.ollama.translate_calls == []
+
+
+def test_bilingual_txt_pairs_are_published_and_en_txt_wins(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.txt").write_text("こんにちは\nHello\n\n世界\nWorld\n", encoding="utf-8")
+    rig = Rig()
+    [res] = rig.run([m])
+    assert rig.transcriber.align_calls == [["こんにちは", "世界"]]
+    assert res.sources[TrackKind.NATIVE] == "lyrics"
+    assert res.sources[TrackKind.EN] == "published"
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "World"]
+    assert rig.ollama.translate_calls == []
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert "native + Latin line pairs" in report
+    assert "English" not in report
+
+    (tmp_path / "song.en.txt").write_text("One\nTwo\n", encoding="utf-8")
+    rig2 = Rig()
+    rig2.run([m], overwrite=True)
+    assert texts(tmp_path / "song.ja-en.srt") == ["One", "Two"]
+    assert "song.en.txt used instead" in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+
+
+def test_published_without_lyrics_is_ignored_with_warning(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.en.txt").write_text("Hello\nWorld\nBye\n", encoding="utf-8")
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.sources[TrackKind.EN] == "generated"
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", "T3"]
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert "published file ignored: no lyrics to pair with" in report
+    assert any("no lyrics to pair with" in w for w in rig.ui.warnings)
+
+
+def test_language_comes_from_lyrics_not_audio(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.txt").write_text("안녕하세요\n세계\n", encoding="utf-8")
+    rig = Rig(transcriber=FakeTranscriber([], lang="ja"))
+    [res] = rig.run([m])
+    assert res.lang == "ko"
+    assert rig.transcriber.detect_calls == 0
+    assert (tmp_path / "song.ko-romaji.srt").exists()
+
+
+def test_lang_flag_overrides_lyrics_detection(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.txt").write_text("こんにちは\n", encoding="utf-8")
+    [res] = Rig().run([m], lang="en", no_translate=True)
+    assert res.lang == "en"
+    assert (tmp_path / "song.en.srt").exists()
+    assert not (tmp_path / "song.en-romaji.srt").exists()
+
+
+def test_existing_outputs_skip_without_overwrite(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.ja.srt").write_text("old", encoding="utf-8")
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.status == "skipped"
+    assert rig.factory_calls == 0
+    assert (tmp_path / "song.ja.srt").read_text(encoding="utf-8") == "old"
+    [res2] = Rig().run([m], overwrite=True)
+    assert res2.status == "ok"
+
+
+def test_existing_outputs_matching(tmp_path):
+    m = media(tmp_path, "a.b [x].mp3")
+    for name in ("a.b [x].ja.srt", "a.b [x].ja-romaji.srt", "a.b [x].english.srt", "a.b [x].mp3.srt", "other.ja.srt"):
+        (tmp_path / name).write_text("x")
+    found = sorted(p.name for p in existing_outputs(m, tmp_path))
+    assert found == ["a.b [x].ja-romaji.srt", "a.b [x].ja.srt"]
+    assert existing_outputs(m, tmp_path / "missing") == []
+
+
+def test_batch_continues_after_failure_and_reports_failed(tmp_path):
+    m1, m2 = media(tmp_path, "a.mp3"), media(tmp_path, "b.mp3")
+    rig = Rig(audio=FakeAudio({"a.mp3": MediaError("a.mp3: no audio stream")}))
+    r1, r2 = rig.run([m1, m2])
+    assert r1.status == "failed" and "a.mp3" in r1.message
+    assert r2.status == "ok"
+    assert [r.status for r in rig.ui.finished] == ["failed", "ok"]
+
+
+def test_bad_lyrics_encoding_fails_only_that_file(tmp_path):
+    m1, m2 = media(tmp_path, "a.mp3"), media(tmp_path, "b.mp3")
+    (tmp_path / "a.txt").write_bytes("こんにちは\n世界\n".encode("shift_jis"))
+    r1, r2 = Rig().run([m1, m2])
+    assert r1.status == "failed" and "a.txt" in r1.message
+    assert r2.status == "ok"
+
+
+def test_model_loaded_once_per_batch(tmp_path):
+    ms = [media(tmp_path, f"s{i}.mp3") for i in range(3)]
+    rig = Rig()
+    results = rig.run(ms)
+    assert [r.status for r in results] == ["ok"] * 3
+    assert rig.factory_calls == 1
+    assert rig.events.count("close") == 1  # closed once, at the end of the run
+
+
+def test_needs_phased():
+    big = PHASED_MODEL_BYTES + 1
+    sizes = {"qwen3.5:9b": int(6.6e9), "gpt-oss:20b": int(13e9)}
+    assert not needs_phased(make_opts(), sizes)
+    assert needs_phased(make_opts(check=True), sizes)
+    assert needs_phased(make_opts(llm="gpt-oss:20b"), sizes)
+    assert needs_phased(make_opts(llm="big"), {"big": big})
+    assert not needs_phased(make_opts(), {})
+
+
+def test_phased_mode_order(tmp_path):
+    ms = [media(tmp_path, "a.mp3"), media(tmp_path, "b.mp3")]
+    audio = FakeAudio()
+    events: list[str] = []
+    ollama = FakeOllama(events, sizes={"qwen3.5:9b": int(6.6e9), "gpt-oss:20b": int(13e9)}, audio=audio)
+    rig = Rig(audio=audio, ollama=ollama, transcriber=FakeTranscriber(events))
+    results = rig.run(ms, check=True)
+    assert [r.status for r in results] == ["ok", "ok"]
+    assert events == [
+        "transcribe", "transcribe", "close",
+        "translate", "tmp-alive:True", "translate", "tmp-alive:True",
+        "unload:qwen3.5:9b",
+        "check", "check",
+    ]  # fmt: skip
+    assert all(not d.parent.exists() for d in audio.dsts)
+    assert (tmp_path / "a.kanagul-report.txt").exists() and (tmp_path / "b.ja-en.srt").exists()
+
+
+def test_chinese_file_fails_cleanly_until_built(tmp_path):
+    m1, m2 = media(tmp_path, "a.mp3"), media(tmp_path, "b.mp3")
+    (tmp_path / "a.lrc").write_text("[00:00.00]你好嗎\n[00:05.00]再見\n", encoding="utf-8")
+    r1, r2 = Rig().run([m1, m2])
+    assert r1.status == "failed" and r1.message == "Chinese support is not built yet"
+    assert r2.status == "ok"
+    assert not (tmp_path / "a.zh.srt").exists()
+
+
+def test_chinese_detected_from_audio_fails_after_transcription(tmp_path):
+    m = media(tmp_path)
+    rig = Rig(transcriber=FakeTranscriber([], lang="zh"))
+    [res] = rig.run([m])
+    assert res.status == "failed" and res.message == "Chinese support is not built yet"
+
+
+def test_no_translate_needs_no_ollama(tmp_path):
+    m = media(tmp_path)
+    rig = Rig(ollama=FakeOllama(forbid=True))
+    [res] = rig.run([m], no_translate=True)
+    assert res.status == "ok"
+    assert not (tmp_path / "song.ja-en.srt").exists()
+    assert (tmp_path / "song.ja-romaji.srt").exists()
+
+
+def test_no_romaji_skips_roman_track(tmp_path):
+    [res] = Rig().run([media(tmp_path)], no_romaji=True)
+    assert res.status == "ok" and TrackKind.ROMAN not in res.sources
+    assert not (tmp_path / "song.ja-romaji.srt").exists()
+
+
+def test_native_srt_written_even_if_translation_crashes(tmp_path):
+    m = media(tmp_path)
+    rig = Rig(ollama=FakeOllama(crash=RuntimeError("boom")))
+    [res] = rig.run([m])
+    assert res.status == "failed" and res.message.startswith("english:") and "boom" in res.message
+    assert (tmp_path / "song.ja.srt").exists()
+    assert (tmp_path / "song.ja-romaji.srt").exists()
+    assert not (tmp_path / "song.ja-en.srt").exists()
+    assert "boom" in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+
+
+def test_temp_dirs_removed_on_success_and_failure(tmp_path):
+    m1, m2 = media(tmp_path, "a.mp3"), media(tmp_path, "b.mp3")
+    audio = FakeAudio()
+    rig = Rig(audio=audio, ollama=FakeOllama(crash=RuntimeError("boom")))
+    rig.run([m1], no_translate=False)
+    rig2 = Rig(audio=audio)
+    rig2.run([m2])
+    assert audio.dsts
+    assert all(not d.parent.exists() for d in audio.dsts)
+
+
+def test_music_mode_separates_and_guards(tmp_path):
+    m = media(tmp_path)
+    audio = FakeAudio()
+    rig = Rig(audio=audio)
+    [res] = rig.run([m], music=True)
+    assert res.status == "ok"
+    names = [d.name for d in audio.dsts]
+    assert names == ["audio16.wav", "audio44.wav", "vocals16.wav"]
+    assert "separate" in rig.ui.stages
+
+
+def test_guard_drops_silent_captions_in_music_mode(tmp_path):
+    m = media(tmp_path)
+    rig = Rig()
+    eng = rig.engines()
+    eng.energy_factory = lambda p: (lambda s, e: -80.0 if s == 2.0 else -20.0)
+    [res] = run([m], make_opts(music=True), eng, rig.ui)
+    assert res.captions == 2
+    assert res.flags >= 1
+    assert "dropped by hallucination guard" in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+
+
+def test_check_skips_published_indices_by_caption_number(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(
+        "[00:00.00]こんにちは\n[00:00.00]Hello\n[00:10.00]世界\n[00:20.00]愛\n", encoding="utf-8"
+    )
+    rig = Rig()
+    [res] = rig.run([m], check=True)
+    assert res.status == "ok"
+    assert texts(tmp_path / "song.ja-en.srt")[0] == "Hello"
+    assert len(rig.ollama.check_calls) == 1
+    numbered = re.findall(r"^\[(\d+)\]", rig.ollama.check_calls[0], re.M)
+    assert numbered == ["2", "3"]  # caption 1 is published; numbers are 1-based
+
+
+def test_guessed_lines_are_clamped_to_music_max(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.txt").write_text("こんにちは\n世界\nさようなら\n", encoding="utf-8")
+    aligned = [AlignedLine(0.0, 2.0, 0.9), None, AlignedLine(50.0, 52.0, 0.9)]
+    rig = Rig(transcriber=FakeTranscriber([], aligned=aligned))
+    [res] = rig.run([m], no_translate=True)
+    assert res.status == "ok"
+    blocks = timing_lines(tmp_path / "song.ja.srt")
+    start, end = blocks[1].split(" --> ")
+
+    def secs(t):
+        h, mi, rest = t.split(":")
+        s, ms = rest.split(",")
+        return int(h) * 3600 + int(mi) * 60 + int(s) + int(ms) / 1000
+
+    assert secs(end) - secs(start) <= MAX_CAPTION_MUSIC_S
+    assert "lyric line placed with low confidence" in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+
+
+def test_ollama_500_after_model_switch_is_retried(tmp_path):
+    m = media(tmp_path)
+    rig = Rig(ollama=FakeOllama(fail_first=2))
+    [res] = rig.run([m])
+    assert res.status == "ok"
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", "T3"]
+    assert rig.sleeps == [2.0, 2.0]
+
+
+def test_ollama_retry_gives_up_after_three_tries(tmp_path):
+    m = media(tmp_path)
+    rig = Rig(ollama=FakeOllama(fail_first=99))
+    [res] = rig.run([m])
+    assert res.status == "ok"
+    assert texts(tmp_path / "song.ja-en.srt") == ["[translation failed]"] * 3
+    assert rig.ollama.attempts == 3
+    assert rig.sleeps == [2.0, 2.0]
+
+
+def test_ollama_down_at_listing_does_not_stop_run(tmp_path):
+    class Down(FakeOllama):
+        def list_models(self):
+            raise OllamaUnavailable("down")
+
+    rig = Rig(ollama=Down())
+    [res] = rig.run([media(tmp_path)])
+    assert res.status == "ok"
+    assert any("down" in w for w in rig.ui.warnings)
