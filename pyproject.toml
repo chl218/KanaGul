@@ -10,6 +10,7 @@ requires-python = ">=3.13"
 dependencies = [
     "cutlet>=0.5.2",
     "fugashi>=1.5.2",
+    "httpx>=0.29.0",
     "unidic-lite>=1.0.8",
 ]
 
