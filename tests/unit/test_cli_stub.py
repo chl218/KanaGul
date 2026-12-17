@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 from kanagul import config
 from kanagul.cli import main

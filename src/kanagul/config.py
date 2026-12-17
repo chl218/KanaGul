@@ -1,4 +1,4 @@
-﻿"""Constants shared by every kanagul module."""
+"""Constants shared by every kanagul module."""
 
 import os
 from pathlib import Path
