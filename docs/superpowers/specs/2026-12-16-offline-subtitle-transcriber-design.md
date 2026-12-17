@@ -1,0 +1,317 @@
+# kanagul — offline subtitle transcriber design
+
+Date: 2026-12-16
+Status: approved 2026-12-16
+
+## Intent
+
+A command-line tool that turns the speech or singing in audio and video files into
+subtitle files for video editing in **DaVinci Resolve**. It supports English, Japanese,
+Korean, Mandarin and Cantonese. Every non-English file gets three subtitle tracks with
+identical timing: the native script, a romanized version, and an English translation.
+Everything runs on the user's own machine with no internet after a one-time setup, and
+it uses the GPU so it runs fast.
+
+**What goes in:** mostly **songs (3–4 min)**, sometimes **long video audio (1 hr+)**.
+Sometimes the user has the song's lyrics, as plain text or a timed `.lrc` file. Sometimes
+they also have a published English translation and/or romanization from a lyrics site.
+
+**Why:** the user edits videos and needs subtitles. They want the native text,
+romanization and English as separate tracks, so each can be styled, placed or hidden
+on its own in Resolve.
+
+**Key constraint: the user reads only English.** They can't check the native or
+romanized tracks, and they can't judge whether the English matches the original. That
+shapes the design in three ways:
+- kanagul prefers **published human sources** (lyrics, translation, romanization)
+  whenever they exist.
+- It **reports everything it's unsure of**, so the user knows where to look.
+- It offers an automatic **translation check**.
+
+## Who and where
+
+- One user, on their own Windows 11 laptop: i9-14900HX, **RTX 4090 Laptop GPU (16 GB)**.
+- Already installed there: Python 3.13, ffmpeg 9.1, DaVinci Resolve 21.2, and Ollama
+  0.40.22 with `qwen3.5:9b` (Q4_K_M, 6.6 GB) and `gpt-oss:20b` (13 GB) pulled.
+- Installed as a global `kanagul` command with `uv tool install`, run from the user's
+  export folders.
+- Not built for distribution to other people (see Non-goals).
+- **Workflow:** the user runs kanagul on a **finished timeline export** and imports the
+  SRTs back into that same Resolve timeline. SRT times start at 0 at the start of the
+  export, so no offset option is needed. The Resolve import check must confirm that
+  captions line up when the timeline starts at Resolve's default 01:00:00:00, where
+  Resolve should map SRT 0 to the timeline start.
+
+## Goals
+
+1. `kanagul <inputs...>` takes one or more audio or video files, or folders (anything ffmpeg reads), and writes `.srt` files next to each input.
+2. Detects the main language (en / ja / ko / zh / yue) per file automatically, choosing only among these five. `--lang` forces one. Whisper sometimes labels Cantonese as Mandarin, so the README tells the user to pass `--lang yue` if the detection is wrong.
+3. Output per file:
+   - English → `song.en.srt`
+   - Japanese → `song.ja.srt`, `song.ja-romaji.srt`, `song.ja-en.srt`
+   - Korean → `song.ko.srt`, `song.ko-romaji.srt`, `song.ko-en.srt`
+   - Mandarin → `song.zh.srt`, `song.zh-pinyin.srt`, `song.zh-en.srt`
+   - Cantonese → `song.yue.srt`, `song.yue-yale.srt` (or `song.yue-jyutping.srt` with the flag), `song.yue-en.srt`
+   - Chinese text is always written in **Traditional characters**.
+   - Plus `song.kanagul-report.txt` (see Report).
+4. All tracks of one file have **exactly the same caption count and timestamps**. Caption N in every file covers the same span of time.
+5. Fully offline after setup. Speech model: Whisper **large-v3** (~3 GB), downloaded once.
+6. Fast: runs on the GPU and finishes well under the input's real-time length. In a batch, models load once.
+7. The files import cleanly into DaVinci Resolve as subtitle tracks, with the text displaying correctly.
+8. **Songs:** `--music` isolates the vocals before transcribing and builds captions per sung line.
+9. **Known lyrics:** plain-text or `.lrc` lyrics are used word for word. Plain text gets its timing from the audio. `.lrc` times are used as they are, unless `--realign` is given.
+10. **Published sources:** a published English translation or romanization, paired line by line with the lyrics, is used as written instead of kanagul generating that track.
+11. **Report:** every caption kanagul is unsure of is listed in a report file, with timestamps.
+12. **Translation check:** optional `--check` has a second model flag translations whose meaning doesn't match the source.
+13. **Progress display:** every stage shows progress, so a 1 hr+ job never looks stuck.
+
+## Non-goals
+
+- Packaging for other people or other machines (no installer, no single `.exe`).
+- Detecting the language line by line. Each file has one main language, and English lines inside it are allowed (see Mixed English).
+- Chinese varieties other than Mandarin and Cantonese, and Simplified-character output.
+- Rebuilding the derived tracks from a hand-corrected native SRT (`--from-srt`). This was considered and dropped, because the user can't correct native text. Fix a bad transcription by re-running with real lyrics.
+- Telling speakers apart (diarization).
+- Formats other than SRT. Styled captions are done in Resolve.
+- Any GUI.
+
+## Anti-goals (failure even if it "works")
+
+- Tracks whose captions drift out of sync with each other, or have different caption counts.
+- Translation that silently drops, merges or shifts lines, or puts captions in the wrong order.
+- **Silent uncertainty.** kanagul knows a caption is doubtful, but the report doesn't say so.
+- Needing the internet after setup, or failing with an unclear error when something is missing.
+- Captions too long to read on screen, or captions made up during silence (Whisper's known habit of hallucinating text when there's no speech).
+- Warning markers or other non-subtitle text ending up inside the SRTs, where they'd show in the exported video.
+
+## Approaches considered (decided with the user)
+
+**Output layout**
+- *Chosen:* separate SRT file per track. Each becomes its own Resolve track, so it can be styled or hidden on its own.
+- *Rejected:* one SRT with two lines per caption. Fewer imports, but one style for both lines and no way to hide one.
+
+**Translation**
+- *Rejected:* Whisper's built-in translate mode. It re-segments the audio, so its timing would not line up with the other tracks, and it is weak on casual speech.
+- *Rejected:* NLLB, a dedicated translation model. Fast, but translates each line in isolation, which gives stiff results and breaks on sentences split across captions.
+- *Chosen:* a local LLM, **Qwen3.5-9B through the user's Ollama** (`qwen3.5:9b`). It translates caption by caption, so timing matches exactly, and it sees neighbouring lines for natural English.
+- *Chosen:* use the user's existing Ollama instead of bundling llama.cpp. It still runs fully offline, but Ollama must be running when translating.
+- *Chosen:* a published human translation, when one is supplied, replaces the LLM's output.
+
+**Songs**
+- *Chosen:* separate the vocals with Demucs before Whisper when `--music` is set. Whisper is tuned for speech, mishears vocals over instruments, and invents lyrics during instrumental breaks. The speech detector (VAD) can also throw away sung parts.
+- *Chosen:* support **both** transcribing songs and using lyrics the user supplies, as plain text (aligned to the audio) or `.lrc` (already timed).
+
+**Fixing mistakes**
+- *Rejected:* `--from-srt`, which rebuilds the derived tracks from a corrected native track, with a sidecar file that keeps hand-edited English. The user can't correct native text, so it would almost never be used.
+- *Chosen:* the fix for a bad transcription is to re-run with real lyrics. The report shows where to look.
+
+**Uncertainty reporting**
+- *Rejected:* terminal summary only. It's gone once the window closes.
+- *Rejected:* `⚠` markers inside the SRTs. A forgotten marker would end up in an exported video.
+- *Chosen:* a report file per input, listing flagged captions with their timestamps.
+
+**Language**
+- *Chosen:* **Python**. The GPU does the heavy work either way, so speed is equal. Python has clearly the best Japanese romaji tooling (cutlet + fugashi/UniDic).
+- *Rejected:* Rust (whisper-rs + lindera + wana_kana). Gives a tidier single exe, but Japanese romaji would be mostly hand-written and the CUDA build on Windows is fiddly.
+
+## The how, as decided
+
+| Piece | Choice |
+|---|---|
+| Audio extraction | ffmpeg (on PATH) → 16 kHz mono WAV in a temp dir |
+| Speech-to-text | `faster-whisper`, model `large-v3`, CUDA, float16, word timestamps on. VAD on for speech, off in song mode |
+| Vocal separation (`--music`) | Demucs `htdemucs` on CUDA, keep the vocals stem (my call; any offline separator of similar quality is fine) |
+| Lyrics alignment (plain text, or `.lrc` with `--realign`) | forced alignment of the given text to the vocals, e.g. `stable-ts`'s `align()` on the faster-whisper model (my call; builder may choose another offline aligner) |
+| Japanese romaji | `cutlet` (Hepburn **with macrons**) with `fugashi` + UniDic |
+| Korean romanization | Revised Romanization **following pronunciation** (sound changes applied first, e.g. a `g2pk`-style step, then romanized) |
+| Mandarin romanization | `pypinyin`, pinyin **with tone marks** (wǒ ài nǐ) |
+| Cantonese romanization | `pycantonese` for Jyutping, converted to **Cantonese Yale with tone marks** by default (ngóh oi néih). Jyutping (ngo5 oi3 nei5) with `--cantonese-style jyutping` |
+| Traditional characters | OpenCC conversion of Whisper's output: Mandarin → Taiwan standard (`s2twp`), Cantonese → Hong Kong standard (`s2hk`) (my call) |
+| Translation | Ollama HTTP API, model `qwen3.5:9b` |
+| Translation check (`--check`) | Ollama, model `gpt-oss:20b` |
+| Progress display | `rich` progress bars (my call) |
+| Project | Python 3.13 project managed with `uv`, CLI entry point `kanagul`, installed with `uv tool install` |
+
+## Behaviour details
+
+### Commands
+```
+kanagul setup [--verify]        # download Whisper large-v3 + Demucs model, check Ollama + models, check ffmpeg
+kanagul <inputs...> [options]   # files and/or folders
+
+  --music                         song mode: vocal separation, no VAD, sung-line captions
+  --lyrics FILE                   lyrics (.txt or .lrc) for a single input; implies --music
+  --translation FILE              published English translation for a single input
+  --roman FILE                    published romanization for a single input
+  --realign                       re-time .lrc lyrics against the audio instead of using its times
+  --check                         flag translation mismatches with a second model
+  --check-llm MODEL               default gpt-oss:20b
+  --lang auto|en|ja|ko|zh|yue     default auto (applies to every input in the run)
+  --cantonese-style yale|jyutping default yale
+  --out DIR                       default: next to each input file
+  --no-romaji                     skip the romanization track
+  --no-translate                  skip the English track
+  --llm MODEL                     default qwen3.5:9b
+  --ollama-url URL                default http://localhost:11434
+  --whisper-model NAME            default large-v3
+  --overwrite                     replace existing outputs (otherwise skip that input)
+  --quiet                         hide progress bars; keep warnings and errors
+```
+- `--lyrics`, `--translation` and `--roman` work only with exactly one input file. With several inputs, kanagul uses the matching files described below.
+- After `setup`, every run loads models from the local cache only and makes no network calls except to Ollama (Hugging Face offline mode is forced).
+- If a model is missing, it says to run `kanagul setup`. If Ollama isn't reachable or doesn't have a required model, it says exactly that. With `--no-translate` (and no `--check`), Ollama isn't needed at all.
+
+### Batch runs and matching files
+- Inputs can be files, glob patterns or folders. A folder means every media file directly inside it (not subfolders, my call). Files are processed one after another, and the models load once for the whole run.
+- For each media file `song.<ext>`, kanagul looks in the same folder for files with the same name:
+  - `song.lrc` or `song.txt` → lyrics. If both exist, `.lrc` wins.
+  - `song.en.txt` → published English translation.
+  - `song.roman.txt` → published romanization.
+  - Explicit `--lyrics`, `--translation` or `--roman` override the matching files for a single input.
+- `song.en.txt` and `song.roman.txt` are never treated as lyrics.
+- A file that fails (unreadable media, an error in any stage) is reported and skipped, and the batch continues. The exit code is non-zero if any input failed.
+- If an input's outputs already exist and `--overwrite` isn't given, it is skipped with a notice (my call).
+- The final summary is a table: each input, its language, which sources it used (transcribed / lyrics / lrc / published translation / published romanization), its caption count, its number of flags, and ok, skipped or failed.
+
+### Captions (segmentation)
+- Without lyrics, captions are built from Whisper's word timestamps, not taken as raw Whisper segments, so lengths stay readable.
+- Limits (my call, tweakable constants): at most 2 lines, about 42 characters per line for English and about 16 for Japanese/Korean/Chinese, at least 1 s per caption, and at most 6 s for speech or about 8 s in song mode. Breaks prefer punctuation and pauses.
+- The native track defines the caption list. Romanization and English are derived from it one caption to one caption, so counts and timestamps are identical by construction.
+- Line wrapping is done separately per track, because romanization and English are longer than the native text.
+- **Overflow on derived tracks (my call):** romanization and English may use up to **3 lines** of about 42 characters. If tests show derived text often overflows even so, tighten the native caption limits (shorter captions) rather than letting the timing differ between tracks.
+- With lyrics, **one lyric line = one caption**. A long line is wrapped, never split.
+
+### Song mode (`--music`)
+- Pipeline: extract audio → Demucs separates the vocals (on the GPU) → Whisper transcribes **the vocals stem** with VAD **off** (or aligns lyrics, see below) → captions.
+- Captions follow sung phrases and break at pauses in the vocals.
+- Hallucination guard (transcription only): drop any caption whose time span has near-silent vocals in the separated stem. Also drop runs of the same text repeated over silence, a known Whisper failure.
+- Supplied lyrics (`.txt` or `.lrc`, given explicitly or found as matching files) imply `--music`.
+
+### Lyrics
+**Plain text (`song.txt`)**
+- UTF-8 text in the native script (or English). One non-empty line = one caption, and blank lines are ignored. The user writes out repeats as they're sung, for example each chorus in full. The README says so.
+- Timing comes from aligning each line to the vocals stem. The words are never changed.
+- If a line can't be placed confidently, it gets a best-guess time from its neighbours and is flagged in the report. It is never dropped.
+
+**Timed lyrics (`song.lrc`)**
+- Lines like `[mm:ss.xx]text` are parsed. A line with several timestamps (`[00:12.00][01:30.00]chorus`) becomes a caption at each time. The `[offset:±ms]` tag is applied. Metadata tags (`[ti:]`, `[ar:]` …) and inline word-timing tags (enhanced LRC `<mm:ss.xx>`) are ignored.
+- Each caption runs from its timestamp to the next caption's timestamp, capped at about 8 s. A timed line with empty text (an instrumental break marker) ends the previous caption. The last caption ends after 8 s or at the end of the audio, whichever comes first.
+- **Bilingual `.lrc`:** when lines share the same timestamp, the native-script line is the lyric and a Latin-script line is its translation, used like `song.en.txt`. If there are two Latin lines at one timestamp, the first is the romanization and the second the translation (my call). Embedded tracks are used as written, like other published sources.
+- `--realign` keeps the `.lrc` text but re-times it against the vocals, as with plain text. The README explains when it's needed: lyrics timed for a different version of the song (radio edit, live version, an intro of a different length).
+- Without `--realign`, `.lrc` times are trusted as they are. kanagul still separates the vocals, but only to flag captions that sit over near-silent vocals in the report, as a hint that the `.lrc` belongs to a different version (my call).
+
+**Language of lyrics.** It comes from `--lang` if given. Otherwise it's taken from the script of the text: any kana → ja, Hangul → ko, Chinese characters with no kana → zh, otherwise en. Chinese text containing Cantonese-only characters (係, 唔, 嘅, 咗, 佢, 哋, 冇) → yue (my call). For a Cantonese song written without these characters, the user passes `--lang yue`, and the README says so.
+
+### Published translation and romanization
+- `song.en.txt` / `song.roman.txt` (or `--translation` / `--roman`, or the lines embedded in a bilingual `.lrc`) hold one line per lyric line, in the same order, with blank lines ignored.
+- They're used **only when lyrics are supplied** (`.txt` or `.lrc`). On a transcribed song the captions come from Whisper, so there are no lines to pair with. The file is then ignored, with a warning.
+- If the line count doesn't match the lyrics, the file is ignored with a warning, and kanagul generates that track itself. The mismatch is noted in the report.
+- Published text is used **exactly as written**, even if its style differs (for example `arigatou` instead of `arigatō`). Correct readings matter more than consistent style. This matters most for Japanese songs, where lyricists use unusual kanji readings (本気 sung as *maji*) that automatic romaji gets wrong.
+- The report states which tracks came from published sources.
+
+### Mixed English
+- English words or lines inside a non-English file stay in the native track as they are.
+- Romanization passes Latin-script text through unchanged.
+- Translation keeps lines that are already English as they are. The prompt tells the model to do this. A line that is entirely Latin script skips the LLM.
+- Known limit: when transcribing, Whisper may write sung English in katakana or Hangul, or garble it. Supplying lyrics fixes this.
+
+### Romanization
+- It runs on the text of each caption, **after** the Traditional-character conversion, on the same text shown in the native track.
+- **Japanese:** cutlet Hepburn, lower-case, spaces between words, particles read as pronounced (は → wa, を → o), **long vowels with macrons** (東京 → tōkyō, ありがとう → arigatō). Macrons are applied per word, from the reading, and not by blindly replacing `ou`. A boundary like 思う → omou must stay `omou`. Wrong kanji readings, especially for names and poetic readings, are a known limit, and published romanization fixes them.
+- **Korean:** Revised Romanization **following the sound as sung**. Sound changes between syllables are applied first, then romanized: 같이 → gachi, 감사합니다 → gamsahamnida, 국물 → gungmul. Spaces are kept as in Hangul.
+- **Mandarin:** pinyin with tone marks, lower-case, one syllable per character, separated by spaces. Punctuation is kept. Characters with more than one reading (多音字) are resolved from `pypinyin`'s phrase data, and a wrong reading now and then is a known limit.
+- **Cantonese:** syllables from `pycantonese` (it uses word segmentation to pick readings), output as Yale with tone marks by default. Tone 1 uses a macron (ā), and low-register tones add `h` after the vowel (`néih`, `chàih`). With `--cantonese-style jyutping`, the output is Jyutping with tone numbers. Unknown characters are left as they are and flagged.
+
+### Translation
+- Skipped for captions covered by a published translation.
+- Captions go to Ollama in numbered batches (my call: about 20 captions per batch, with the previous and next ~5 captions included as read-only context).
+- The model must return JSON containing exactly one English string per input caption number.
+- Ollama settings: **thinking off** (this model has thinking on by default, which would make it very slow), low temperature (about 0.2), JSON format.
+- Each reply is checked: same numbers, none missing, none extra. If the check fails, the batch is retried once, then translated one caption at a time with context. A caption that still fails gets a visible placeholder, `[translation failed]`, and is flagged. It is never left out silently.
+- **Style:** faithful meaning in plain, concise subtitle English. Not poetic rewriting, and not word-for-word literal. Each line's meaning stays inside its own caption, even when a sentence spans several captions.
+- **Repeated lines** (choruses) are translated once and reused, so identical lines always get identical English.
+- **Long inputs:** a batch that fails gets placeholders and the run continues. It never aborts the whole job.
+
+### Translation check (`--check`)
+- After translation, each source line goes to `gpt-oss:20b` with its English (in batches, with context). The model answers per line: does the meaning match, and if not, a short reason.
+- Mismatches are flagged in the report. The translation itself isn't changed (my call).
+- Lines from a published translation are skipped.
+- It roughly doubles translation time. It is optional and off by default.
+
+### Report (`song.kanagul-report.txt`)
+- Written for every input, even when nothing is flagged, so the user knows the check ran. Plain UTF-8 text. It starts with the sources used per track (transcribed / lyrics / lrc / published / generated) and the models used.
+- Then one entry per flagged caption: timestamp (`HH:MM:SS,mmm`), track, reason, and the caption's text (native, plus English when relevant). Entries are sorted by time.
+- Reasons:
+  - low-confidence transcription (Whisper's per-segment confidence below a threshold)
+  - caption dropped by the hallucination guard (time noted, text included)
+  - lyric line placed with low confidence
+  - `.lrc` caption over near-silent vocals
+  - translation retried or failed
+  - `--check` mismatch (with the model's reason)
+  - published file ignored (with the reason)
+  - unknown characters in romanization
+- Nothing is marked inside the SRTs.
+
+### Progress display
+- Shown in the terminal with `rich`. In a batch it shows the current file (n of N), then one line per stage: extract audio → separate vocals (songs) → transcribe or align → romanize → translate → check → write files.
+- Transcription progress shows the audio time processed against the total, with the elapsed time and an estimated time remaining. Translation and check show batches done against the total.
+- It ends with the summary table (see Batch runs), plus warnings and total time.
+
+### GPU memory
+- Demucs (~1–2 GB), Whisper large-v3 in float16 (~4–5 GB) and `qwen3.5:9b` (~6.6 GB) fit in 16 GB together, so in a batch they stay loaded across files.
+- **Phased mode (my call):** when a configured Ollama model doesn't fit next to Whisper, kanagul runs in phases instead of file by file. This applies to `gpt-oss:20b` (13 GB), whether used for `--check` or as the translator through `--llm`. The rule is simple: any Ollama model over about 8 GB triggers it.
+  1. Transcribe or align every input with Demucs and Whisper loaded, and write the native SRTs.
+  2. Free Demucs and Whisper.
+  3. Translate every input.
+  4. If `--check` is on, unload the translation model in Ollama, then run the check pass.
+  5. Write the remaining SRTs and the reports.
+
+### Output files
+- SRT, UTF-8, CRLF line endings, numbered from 1, `HH:MM:SS,mmm` timestamps.
+- The builder generates sample files, and the **user** imports them into Resolve 21.2 as the check (my call). Default to UTF-8 without a BOM, and add one only if that check shows garbled CJK text. CJK text also needs a CJK-capable font, chosen in Resolve's subtitle style; this goes in the README.
+
+## Security
+
+None of the tools has had a formal security audit. These rules keep the exposure small:
+
+1. **Safe model loading.** Load PyTorch model files (Demucs) with `weights_only=True`. Never load a pickle-format model with full code execution enabled.
+2. **Pinned, checksummed models.** `setup` downloads each model (Whisper large-v3 CTranslate2 conversion, Demucs `htdemucs`) at a **fixed revision** and checks its **SHA-256** against values recorded in the code. A mismatch stops setup with a clear error. Normal runs check that the cached files are present, and `setup --verify` re-checks their hashes. The Ollama models are managed by Ollama itself, and kanagul only checks that they're listed.
+3. **Locked dependencies.** All Python packages are pinned with exact versions and hashes in `uv.lock`. `pip-audit` runs as part of the test suite and before any dependency update. Updates are deliberate, never automatic.
+4. **No network after setup.** Runs make no network calls except to Ollama. Hugging Face offline mode is forced, and any other outbound request is a bug.
+5. **Ollama stays local.** The default `--ollama-url` is `http://localhost:11434`. Ollama on the user's laptop currently listens only on 127.0.0.1 (checked 2026-12-16). If `--ollama-url` points anywhere other than localhost, kanagul prints a warning, because transcripts would leave the machine.
+6. **Untrusted input.** ffmpeg parses media files, and its security bugs have historically been in parsing. The README says to keep ffmpeg up to date. kanagul passes file paths to ffmpeg as argument lists (no shell), so file names can't inject commands. Lyrics, translation and `.lrc` files are read as text only, never evaluated.
+7. **Temp files.** The extracted audio and the vocals stem go in a per-run temp directory that is deleted at the end, including after errors.
+
+## Testing
+
+- **Unit tests:**
+  - SRT writer and caption segmentation.
+  - Romanization on known phrases:
+    - Japanese macrons: 東京 → tōkyō, ありがとう → arigatō, and 思う → omou unchanged.
+    - Korean sound changes: 같이 → gachi, 감사합니다 → gamsahamnida.
+    - Mandarin, Cantonese Yale and Jyutping: 我愛你 → wǒ ài nǐ / ngóh oi néih / ngo5 oi3 nei5.
+    - Latin text passes through unchanged.
+  - Simplified → Traditional conversion.
+  - Lyrics language detection, including Mandarin vs Cantonese.
+  - `.lrc` parsing: multiple timestamps, offset, metadata, enhanced tags, empty-line breaks, end-time rules, bilingual and trilingual lines.
+  - File matching in batches, including `.lrc` winning over `.txt`, and `song.en.txt` never being read as lyrics.
+  - Published files: line-count mismatch → fallback and a report entry.
+  - Translation: reply validation and fallback, chorus reuse, and English lines passed through, all with fake Ollama responses.
+  - `--check` result parsing, report contents and ordering, the hallucination guard on synthetic silence, and the batch failure path (one bad file, the rest succeed, non-zero exit).
+  - `pip-audit` clean.
+- **End-to-end on songs:** one Japanese, Korean or Chinese song run three ways: transcribed with `--music`, with plain lyrics, and with an `.lrc`. Check that the captions land on the sung lines in Resolve.
+- **End-to-end on long input:** one 1 hr+ video audio file. It must finish, keep the progress display moving, and keep tracks matched.
+- **End-to-end batch:** a folder of several songs with mixed matching files. The summary table must be right.
+- **End-to-end:** one short real clip per language, checking that the files exist, the counts and timestamps match across tracks, and Resolve imports them.
+- **Early translation-quality check (before polishing the rest):**
+  - The user supplies one Japanese, Korean or Chinese song **that has a published English translation**, along with that translation's text.
+  - kanagul translates the song without seeing the published translation. The two are then compared line by line, with a `gpt-oss:20b` judging pass plus a human (Claude) read, and the lines where the meaning differs are reported to the user.
+  - If quality is poor (my call on the order): first tune the prompt and batch size, then try `gpt-oss:20b` as the translator (`--llm`). It runs in phased mode, see GPU memory.
+
+## Left to the builder
+
+- Module layout, the exact prompt wording, and the exact caption-limit and confidence-threshold numbers.
+- The Korean pronunciation and romanization libraries, the UniDic variant (full vs lite), and how macrons are produced from cutlet, as long as the output meets the rules and test phrases above.
+- How the CUDA libraries reach faster-whisper (pip `nvidia-*` wheels vs a system CUDA install). It must work on the user's machine without manual DLL copying.
+- The exact song-mode thresholds (vocal silence level, maximum caption length) and which aligner to use, as long as the rules above hold.
+- The `.lrc` edge cases not covered above (malformed lines, out-of-order timestamps). Be lenient, flag what you skip, and never crash.
