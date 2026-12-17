@@ -73,4 +73,11 @@ def test_bom_and_crlf_are_stripped():
 
 def test_latin_only_group_keeps_first_and_warns_about_extras():
     r = parse_lrc("[00:01.00]one\n[00:01.00]two\n[00:01.00]three\n[00:01.00]four\n", 9.0)
-    assert [l.text for l in r.lines] == ["one"] and len(r.warnings) >= 1
+    assert [(l.text, l.roman, l.translation) for l in r.lines] == [("one", None, None)]
+    assert len(r.warnings) == 1 and "3" in r.warnings[0]
+
+
+def test_two_line_latin_only_group_has_no_translation():
+    r = parse_lrc("[00:01.00]hello there\n[00:01.00]hello again\n", 9.0)
+    assert [(l.text, l.roman, l.translation) for l in r.lines] == [("hello there", None, None)]
+    assert len(r.warnings) == 1 and "1" in r.warnings[0]

@@ -36,7 +36,11 @@ def _seconds(m: re.Match[str]) -> float:
 
 
 def _group_to_line(start: float, texts: list[str], warnings: list[str]) -> LrcLine:
-    idx = next((i for i, t in enumerate(texts) if not is_latin_only(t)), 0)
+    if all(is_latin_only(t) for t in texts):
+        if len(texts) > 1:
+            warnings.append(f"{start:.2f}s: ignored {len(texts) - 1} extra line(s) in a Latin-only group")
+        return LrcLine(start, start, texts[0])
+    idx = next(i for i, t in enumerate(texts) if not is_latin_only(t))
     lyric = texts[idx]
     others = texts[:idx] + texts[idx + 1:]
     if len(others) > 2:
