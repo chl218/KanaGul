@@ -690,27 +690,6 @@ def test_trilingual_fragments_and_joins_carry_roman(tmp_path):
     assert texts(tmp_path / "song.ja-romaji.srt") == ["konnichiwa", "konnichiwa", "sayonara arigatou"]
 
 
-def test_unmatched_lines_use_the_published_pairs_as_reference(tmp_path):
-    lrc = "[00:00.00]こんにちは\n[00:05.00]未知の歌\n[00:10.00]さよなら\n"
-    txt = "こんにちは\nHello there\n\nさよなら\nGoodbye now\n"
-    out, report, rig = _sibling_run(tmp_path, lrc, txt)
-    assert out == ["Hello there", "T1", "Goodbye now"]  # only the unmatched line is sent, numbered 1
-    assert len(rig.ollama.translate_calls) == 1
-    assert [ln for ln in rig.ollama.translate_calls[0].splitlines() if ln.startswith("[")] == ["[1] 未知の歌"]
-    assert "translation reference: song.txt (native + Latin line pairs) (2 pairs)" in report
-    assert "en=published+reference" in report
-
-
-def test_no_reference_when_no_pair_source_exists(tmp_path):
-    m = media(tmp_path)
-    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
-    rig = Rig()
-    [res] = rig.run([m])
-    assert res.sources[TrackKind.EN] == "generated"
-    assert all("Published translation" not in c for c in rig.ollama.translate_calls)
-    assert "translation reference" not in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
-
-
 def _first_times(path: Path):
     return [b[1].split(" --> ")[0] for b in srt_blocks(path)]
 

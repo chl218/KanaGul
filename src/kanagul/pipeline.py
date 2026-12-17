@@ -252,8 +252,6 @@ class FileJob:
     lyric_total: int = 0
     pub_roman: _Published | None = None
     pub_en: _Published | None = None
-    reference: list[tuple[str, str]] | None = None  # published (native, English) pairs of the song
-    reference_name: str = ""
     sources: dict[TrackKind, str] = field(default_factory=dict)
     flags: list[Flag] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -414,8 +412,6 @@ def _sibling_text_lines(job: FileJob, rt: _Runtime, lrc_path: Path) -> tuple[_Pu
         natives, english, roman = triples.lyrics, triples.translation, triples.roman
         shape = "native + romanization + English triples"
     name = f"{sibling.name} ({shape})"
-    job.reference = list(zip(natives, english))
-    job.reference_name = name
     pairing = _pair_by_native(job.lyrics, natives)
     _warn(
         job, rt,
@@ -454,16 +450,12 @@ def _read_lyrics(job: FileJob, rt: _Runtime, path: Path) -> None:
         if pairs is not None:
             job.lyrics = pairs.lyrics
             emb_en = list(pairs.translation)
-            job.reference = list(zip(pairs.lyrics, pairs.translation))
-            job.reference_name = f"{path.name} (native + Latin line pairs)"
             emb_en_source = "published"
             emb_en_name = f"{path.name} (native + Latin line pairs)"
             _warn(job, rt, f"{path.name} read as native + Latin line pairs; the Latin lines are the published translation")
         elif (triples := split_trilingual_txt(path)) is not None:
             job.lyrics = triples.lyrics
             emb_en = list(triples.translation)
-            job.reference = list(zip(triples.lyrics, triples.translation))
-            job.reference_name = f"{path.name} (native + romanization + English triples)"
             emb_roman = list(triples.roman)
             emb_roman_source = "published"
             emb_roman_name = f"{path.name} (native + romanization + English triples)"
@@ -651,21 +643,14 @@ def _stage_english(job: FileJob, rt: _Runtime) -> None:
     texts = [p or "" for p in pub]
     if not all(job.en_published):
         media = job.media
-        missing = [i for i, done in enumerate(job.en_published) if not done]  # only these go to the model
-        plain_caps = [Caption(job.native[i].start, job.native[i].end, job.plain[i]) for i in missing]
+        plain_caps = [Caption(c.start, c.end, t) for c, t in zip(job.native, job.plain)]
         outcome = translate_captions(
             rt.chat, rt.opts.llm, plain_caps, job.lang, job.mode,
             lambda done, total: rt.ui.progress(media, done, total),
-            reference=job.reference,
         )  # fmt: skip
         job.flags += outcome.flags
-        for i, generated in zip(missing, outcome.texts):
-            texts[i] = generated
-    any_published = job.pub_en is not None and any(job.en_published)
-    if job.reference and not all(job.en_published):
-        job.sources[TrackKind.EN] = f"{job.pub_en.source}+reference" if any_published else "generated+reference"  # type: ignore[union-attr]
-    else:
-        job.sources[TrackKind.EN] = job.pub_en.source if any_published else "generated"  # type: ignore[union-attr]
+        texts = [p or generated for p, generated in zip(pub, outcome.texts)]
+    job.sources[TrackKind.EN] = job.pub_en.source if job.pub_en and any(job.en_published) else "generated"
     job.en_plain = texts
     job.en = _derived(job, texts)
     write_srt(job.srt_path(TrackKind.EN, rt.opts), job.en, rt.opts.timeline_start_s)
@@ -703,10 +688,6 @@ def _write_report(job: FileJob, opts: RunOptions) -> None:
         path, media_name=job.media.name, lang=job.lang, sources=job.sources, models=models,
         flags=job.flags, captions_by_track=by_track, warnings=job.warnings,
         srt_offset=format_timestamp(opts.timeline_start_s)[:8] if opts.timeline_start_s else None,
-        reference=(
-            f"{job.reference_name} ({len(job.reference)} pairs)"
-            if job.reference and job.en and not all(job.en_published) else None
-        ),
     )  # fmt: skip
 
 

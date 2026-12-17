@@ -179,30 +179,3 @@ def test_prompt_mentions_style_and_english_passthrough():
     client = FakeClient()
     translate_captions(client, "m", caps(1), "ko", "music")
     assert "lyrics" in client.calls[0][0]
-
-
-def test_reference_pairs_are_in_the_system_prompt():
-    client = FakeClient()
-    ref = [("元の一", "Original one"), ("元の二", "Original two")]
-    translate_captions(client, "m", caps(2), "ja", "music", reference=ref)
-    system = client.calls[0][0]
-    assert "Published translation of this song" in system
-    assert "元の一 -> Original one" in system and "元の二 -> Original two" in system
-    assert '"translations"' in system
-
-
-def test_no_reference_leaves_prompt_unchanged():
-    a, b = FakeClient(), FakeClient()
-    translate_captions(a, "m", caps(2), "ja", "music")
-    translate_captions(b, "m", caps(2), "ja", "music", reference=[])
-    assert a.calls == b.calls
-    assert "Published translation" not in a.calls[0][0]
-
-
-def test_reference_is_truncated_to_200_pairs():
-    client = FakeClient()
-    ref = [(f"歌{n}", f"Line {n}") for n in range(250)]
-    translate_captions(client, "m", caps(1), "ja", "music", reference=ref)
-    system = client.calls[0][0]
-    assert "歌199 -> Line 199" in system
-    assert "歌200 -> Line 200" not in system
