@@ -1,0 +1,76 @@
+from kanagul.lrc import parse_lrc
+from kanagul.models import FlagReason
+
+
+def test_metadata_with_space_after_colon_is_ignored():
+    r = parse_lrc("[ar: Someone]\n[ti: Title]\n[length: 03:53]\n[00:01.00]こんにちは\n", 10.0)
+    assert [l.text for l in r.lines] == ["こんにちは"]
+
+
+def test_end_is_next_start_capped_at_8s():
+    r = parse_lrc("[00:01.00]一\n[00:03.50]二\n[00:20.00]三\n", 40.0)
+    assert [(l.start, l.end) for l in r.lines] == [(1.0, 3.5), (3.5, 11.5), (20.0, 28.0)]
+
+
+def test_last_line_ends_at_audio_end_if_sooner():
+    assert parse_lrc("[00:01.00]一\n", 5.0).lines[0].end == 5.0
+
+
+def test_last_line_without_audio_duration_ends_after_8s():
+    assert parse_lrc("[00:01.00]一\n", None).lines[0].end == 9.0
+
+
+def test_empty_line_is_a_break():
+    r = parse_lrc("[00:01.00]一\n[00:02.00]\n[00:09.00]二\n", 20.0)
+    assert [(l.text, l.end) for l in r.lines] == [("一", 2.0), ("二", 17.0)]
+
+
+def test_empty_line_sharing_timestamp_is_not_translation():
+    r = parse_lrc("[00:01.00]一\n[00:05.00]\n[00:05.00]二\n", 20.0)
+    assert [(l.text, l.start, l.translation) for l in r.lines] == [("一", 1.0, None), ("二", 5.0, None)]
+    assert r.lines[0].end == 5.0
+
+
+def test_multiple_timestamps_expand_and_sort():
+    r = parse_lrc("[00:10.00][00:02.00]サビ\n[00:05.00]間\n", 30.0)
+    assert [(l.start, l.text) for l in r.lines] == [(2.0, "サビ"), (5.0, "間"), (10.0, "サビ")]
+
+
+def test_offset_tag_shifts_earlier():
+    assert parse_lrc("[offset:+500]\n[00:02.00]一\n", 10.0).lines[0].start == 1.5
+
+
+def test_enhanced_word_tags_are_stripped():
+    assert parse_lrc("[00:01.00]<00:01.00>我<00:01.50>愛<00:02.00>你\n", 9.0).lines[0].text == "我愛你"
+
+
+def test_bilingual_and_trilingual_groups():
+    r = parse_lrc("[00:01.00]我愛你\n[00:01.00]I love you\n[00:04.00]你好\n[00:04.00]nei hou\n[00:04.00]Hello\n", 9.0)
+    assert (r.lines[0].translation, r.lines[0].roman) == ("I love you", None)
+    assert (r.lines[1].roman, r.lines[1].translation) == ("nei hou", "Hello")
+
+
+def test_latin_line_on_own_timestamp_is_a_lyric():
+    r = parse_lrc("[00:01.00]사랑해\n[00:03.00]I love you baby\n", 9.0)
+    assert [l.text for l in r.lines] == ["사랑해", "I love you baby"] and r.lines[0].translation is None
+
+
+def test_malformed_lines_skipped_with_warning():
+    r = parse_lrc("garbage\n[xx:yy]bad\n[00:01.00]一\n", 9.0)
+    assert [l.text for l in r.lines] == ["一"] and len(r.warnings) == 2
+
+
+def test_lines_after_audio_end_are_dropped_and_flagged():
+    r = parse_lrc("[00:01.00]一\n[00:12.00]二\n", 10.0)
+    assert [l.text for l in r.lines] == ["一"] and r.lines[0].end == 9.0
+    assert r.flags[0].reason == FlagReason.LRC_OVER_SILENCE and r.flags[0].time == 12.0
+
+
+def test_bom_and_crlf_are_stripped():
+    r = parse_lrc("﻿[00:01.00]一\r\n[00:03.00]二\r\n", 10.0)
+    assert [l.text for l in r.lines] == ["一", "二"]
+
+
+def test_latin_only_group_keeps_first_and_warns_about_extras():
+    r = parse_lrc("[00:01.00]one\n[00:01.00]two\n[00:01.00]three\n[00:01.00]four\n", 9.0)
+    assert [l.text for l in r.lines] == ["one"] and len(r.warnings) >= 1

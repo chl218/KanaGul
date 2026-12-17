@@ -1,0 +1,99 @@
+"""Parser for .lrc lyric files."""
+
+import re
+from dataclasses import dataclass, field
+
+from kanagul.config import MAX_CAPTION_MUSIC_S
+from kanagul.models import Flag, FlagReason, TrackKind
+from kanagul.scripts import is_latin_only
+
+_TS = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
+_LEADING_TS = re.compile(r"^(?:\[(?:\d{1,3}):(?:\d{2})(?:[.:](?:\d{1,3}))?\])+")
+_META = re.compile(r"^\[([a-z]+):\s*([^\]]*)\]$", re.IGNORECASE)
+_META_TAGS = {"ar", "ti", "al", "au", "by", "length", "offset", "re", "ve", "id", "la", "lr"}
+_WORD_TAG = re.compile(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
+
+
+@dataclass
+class LrcLine:
+    start: float
+    end: float
+    text: str
+    roman: str | None = None
+    translation: str | None = None
+
+
+@dataclass
+class LrcResult:
+    lines: list[LrcLine]
+    flags: list[Flag] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def _seconds(m: re.Match[str]) -> float:
+    frac = m.group(3)
+    return int(m.group(1)) * 60 + int(m.group(2)) + (int(frac) / 10 ** len(frac) if frac else 0.0)
+
+
+def _group_to_line(start: float, texts: list[str], warnings: list[str]) -> LrcLine:
+    idx = next((i for i, t in enumerate(texts) if not is_latin_only(t)), 0)
+    lyric = texts[idx]
+    others = texts[:idx] + texts[idx + 1:]
+    if len(others) > 2:
+        warnings.append(f"{start:.2f}s: ignored {len(others) - 2} extra line(s) sharing a timestamp")
+        others = others[:2]
+    if len(others) == 1:
+        return LrcLine(start, start, lyric, translation=others[0])
+    if len(others) == 2:
+        return LrcLine(start, start, lyric, roman=others[0], translation=others[1])
+    return LrcLine(start, start, lyric)
+
+
+def parse_lrc(text: str, audio_duration: float | None) -> LrcResult:
+    warnings: list[str] = []
+    offset = 0.0
+    entries: list[tuple[float, str]] = []  # (time, text); empty text is a break
+    for raw in text.lstrip("﻿").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        meta = _META.match(line)
+        if meta and meta.group(1).lower() in _META_TAGS:
+            if meta.group(1).lower() == "offset":
+                try:
+                    offset = int(meta.group(2).strip()) / 1000.0
+                except ValueError:
+                    warnings.append(f"bad offset tag: {line}")
+            continue
+        lead = _LEADING_TS.match(line)
+        if not lead:
+            warnings.append(f"skipped malformed line: {line}")
+            continue
+        body = _WORD_TAG.sub("", line[lead.end():]).strip()
+        for m in _TS.finditer(lead.group(0)):
+            entries.append((max(0.0, _seconds(m) - offset), body))
+    entries.sort(key=lambda e: e[0])  # stable: keeps file order within a timestamp
+
+    boundaries = sorted({t for t, _ in entries})
+    groups: dict[float, list[str]] = {}
+    for t, body in entries:
+        if body:
+            groups.setdefault(t, []).append(body)
+
+    lines: list[LrcLine] = []
+    flags: list[Flag] = []
+    for start in sorted(groups):
+        line = _group_to_line(start, groups[start], warnings)
+        if audio_duration is not None and start >= audio_duration:
+            flags.append(Flag(start, TrackKind.NATIVE, FlagReason.LRC_OVER_SILENCE, line.text,
+                              "lyric starts after the end of the audio"))
+            continue
+        end = start + MAX_CAPTION_MUSIC_S
+        nxt = next((b for b in boundaries if b > start), None)
+        if nxt is not None:
+            end = min(end, nxt)
+        if audio_duration is not None:
+            end = min(end, audio_duration)
+        line.end = end
+        lines.append(line)
+    return LrcResult(lines, flags, warnings)
