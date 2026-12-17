@@ -1,0 +1,82 @@
+from kanagul.models import Caption, Flag, FlagReason, TrackKind
+from kanagul.report import write_report
+
+SOURCES = {TrackKind.NATIVE: "lrc", TrackKind.ROMAN: "generated", TrackKind.EN: "generated"}
+
+
+def test_report_format(tmp_path):
+    caps = {TrackKind.NATIVE: [Caption(83.45, 85.0, "東京")], TrackKind.EN: [Caption(83.45, 85.0, "[translation failed]")]}
+    write_report(
+        tmp_path / "r.txt",
+        media_name="song.mp3",
+        lang="ja",
+        sources=SOURCES,
+        models={"translate": "qwen3.5:9b"},
+        warnings=[],
+        flags=[Flag(83.45, TrackKind.EN, FlagReason.TRANSLATION_FAILED, "東京")],
+        captions_by_track=caps,
+    )
+    raw = (tmp_path / "r.txt").read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf") and b"\r" not in raw
+    assert raw.decode("utf-8") == (
+        "kanagul report: song.mp3\n"
+        "Language: ja\n"
+        "Sources: native=lrc, roman=generated, en=generated\n"
+        "Models: translate=qwen3.5:9b\n"
+        "Flags: 1\n\n"
+        "00:01:23,450  [en]  translation failed\n"
+        "    native: 東京\n"
+        "    en: [translation failed]\n"
+    )
+
+
+def test_report_no_flags_says_so(tmp_path):
+    write_report(
+        tmp_path / "r.txt",
+        media_name="s.mp3",
+        lang="ko",
+        sources={TrackKind.EN: "generated", TrackKind.NATIVE: "whisper"},
+        models={},
+        warnings=[],
+        flags=[],
+        captions_by_track={},
+    )
+    text = (tmp_path / "r.txt").read_text("utf-8")
+    assert "Sources: native=whisper, en=generated\n" in text
+    assert text.endswith("Flags: 0\n\nNo flags.\n")
+
+
+def test_report_sorted_by_time_and_includes_detail(tmp_path):
+    caps = {
+        TrackKind.NATIVE: [Caption(1.0, 2.0, "一"), Caption(5.0, 6.0, "二")],
+        TrackKind.EN: [Caption(1.0, 2.0, "One"), Caption(5.0, 6.0, "Bye")],
+    }
+    flags = [
+        Flag(5.0, TrackKind.EN, FlagReason.CHECK_MISMATCH, "二", "says hello, not bye"),
+        Flag(1.0, TrackKind.NATIVE, FlagReason.LOW_CONFIDENCE_TRANSCRIPTION, "一"),
+    ]
+    write_report(
+        tmp_path / "r.txt",
+        media_name="s.mp3",
+        lang="ja",
+        sources=SOURCES,
+        models={"translate": "a", "check": "b"},
+        warnings=["Ollama was slow"],
+        flags=flags,
+        captions_by_track=caps,
+    )
+    assert (tmp_path / "r.txt").read_text("utf-8") == (
+        "kanagul report: s.mp3\n"
+        "Language: ja\n"
+        "Sources: native=lrc, roman=generated, en=generated\n"
+        "Models: translate=a, check=b\n"
+        "Flags: 2\n\n"
+        "Warnings:\n"
+        "  - Ollama was slow\n\n"
+        "00:00:01,000  [native]  low-confidence transcription\n"
+        "    native: 一\n\n"
+        "00:00:05,000  [en]  check: meaning mismatch\n"
+        "    detail: says hello, not bye\n"
+        "    native: 二\n"
+        "    en: Bye\n"
+    )
