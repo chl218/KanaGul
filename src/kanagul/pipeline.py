@@ -57,7 +57,12 @@ _SWITCH_DELAY_S = 2.0
 class TranscriberLike(Protocol):
     def detect_language(self, wav16: Path) -> Lang: ...
     def transcribe(
-        self, wav16: Path, lang: Lang, vad: bool, on_progress: Callable[[float], None]
+        self,
+        wav16: Path,
+        lang: Lang,
+        vad: bool,
+        on_progress: Callable[[float], None],
+        condition_on_previous_text: bool = True,
     ) -> Transcript: ...
     def align(self, wav16: Path, lines: list[str], lang: Lang) -> list[AlignedLine | None]: ...
     def close(self) -> None: ...
@@ -501,7 +506,11 @@ def _transcribed_captions(job: FileJob, rt: _Runtime) -> Lang:
     lang = job.lang or transcriber.detect_language(job.asr_audio)
     media, duration = job.media, job.duration
     transcript = transcriber.transcribe(
-        job.asr_audio, lang, not job.music, lambda s: rt.ui.progress(media, s, duration)
+        job.asr_audio,
+        lang,
+        not job.music,
+        lambda s: rt.ui.progress(media, s, duration),
+        condition_on_previous_text=not job.music,
     )
     lang = transcript.lang
     captions = build_captions(transcript.words, lang, job.mode)

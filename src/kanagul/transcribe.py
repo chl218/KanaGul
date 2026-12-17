@@ -309,7 +309,12 @@ class Transcriber:
         return vote_languages(per_window)
 
     def transcribe(
-        self, wav16: Path, lang: Lang, vad: bool, on_progress: Callable[[float], None]
+        self,
+        wav16: Path,
+        lang: Lang,
+        vad: bool,
+        on_progress: Callable[[float], None],
+        condition_on_previous_text: bool = True,
     ) -> Transcript:
         model = self._loaded()
         audio = _read_wav(wav16)
@@ -319,6 +324,7 @@ class Transcriber:
             language=lang,
             vad=False,  # stable-ts's own VAD fetches Silero over the network; never use it
             vad_filter=vad,  # faster-whisper's bundled Silero VAD (offline)
+            condition_on_previous_text=condition_on_previous_text,
             regroup=False,  # keep Whisper's segments so avg_logprob stays per segment
             verbose=None,
             progress_callback=lambda seek, _total: progress(seek),

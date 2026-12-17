@@ -42,12 +42,14 @@ class FakeTranscriber:
         self.aligned = aligned
         self.detect_calls = 0
         self.align_calls: list[list[str]] = []
+        self.condition_calls: list[bool] = []
 
     def detect_language(self, wav16):
         self.detect_calls += 1
         return self.lang
 
-    def transcribe(self, wav16, lang, vad, on_progress):
+    def transcribe(self, wav16, lang, vad, on_progress, condition_on_previous_text=True):
+        self.condition_calls.append(condition_on_previous_text)
         self.events.append("transcribe")
         on_progress(1.0)
         return Transcript(lang, list(self.words), [(2.0, 3.0, "世界")])
@@ -473,6 +475,18 @@ def test_music_mode_separates_and_guards(tmp_path):
     names = [d.name for d in audio.dsts]
     assert names == ["audio16.wav", "audio44.wav", "vocals16.wav"]
     assert "separate" in rig.ui.stages
+
+
+def test_music_job_transcribes_without_previous_text_conditioning(tmp_path):
+    tr = FakeTranscriber([])
+    Rig(transcriber=tr).run([media(tmp_path)], music=True)
+    assert tr.condition_calls == [False]
+
+
+def test_speech_job_keeps_previous_text_conditioning(tmp_path):
+    tr = FakeTranscriber([])
+    Rig(transcriber=tr).run([media(tmp_path)])
+    assert tr.condition_calls == [True]
 
 
 def test_guard_drops_silent_captions_in_music_mode(tmp_path):

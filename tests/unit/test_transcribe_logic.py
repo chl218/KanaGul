@@ -253,6 +253,10 @@ class _FakeModel:
         self.calls.append((audio, text, kw))
         return NS(segments=self.segments)
 
+    def transcribe(self, audio, **kw):
+        self.calls.append((audio, kw))
+        return NS(segments=self.segments)
+
 
 def _write_wav(path, frames, rate=16000, sample=16384):
     with wave.open(str(path), "wb") as w:
@@ -278,6 +282,21 @@ def test_align_skips_blank_lines_and_maps_back(tmp_path):
     assert len(audio) == 1600  # decoded array, not a path
     assert text == "la la\nda da"
     assert kw["language"] == "ja" and kw["original_split"] is True
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_transcribe_passes_condition_on_previous_text(tmp_path, flag):
+    fake = _FakeModel([])
+    t = _fake_transcriber(fake)
+    wav = _write_wav(tmp_path / "v.wav", 1600)
+    t.transcribe(wav, "ja", False, lambda s: None, condition_on_previous_text=flag)
+    assert fake.calls[0][1]["condition_on_previous_text"] is flag
+
+
+def test_transcribe_conditions_on_previous_text_by_default(tmp_path):
+    fake = _FakeModel([])
+    _fake_transcriber(fake).transcribe(_write_wav(tmp_path / "v.wav", 1600), "ja", False, lambda s: None)
+    assert fake.calls[0][1]["condition_on_previous_text"] is True
 
 
 def test_align_all_blank_does_not_call_model(tmp_path):

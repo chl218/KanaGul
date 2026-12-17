@@ -192,7 +192,7 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - **Accuracy target:** at least **98 %** of reference lines start inside the window above, measured against the reference timelines (see Testing).
 
 ### Song mode (`--music`)
-- Pipeline: extract audio → Demucs separates the vocals (on the GPU) → Whisper transcribes **the vocals stem** with VAD **off** (or aligns lyrics, see below) → captions.
+- Pipeline: extract audio → Demucs separates the vocals (on the GPU) → Whisper transcribes **the vocals stem** with VAD **off** (or aligns lyrics, see below) → captions. Whisper decodes the vocals without conditioning on its previous text (`condition_on_previous_text=False`): with it on, a song's repeated lines make Whisper skip most of the lyrics (user decision, 2026-12-17). Speech mode keeps Whisper's default.
 - Captions follow sung phrases and break at pauses in the vocals.
 - Hallucination guard (transcription only): drop any caption whose time span has near-silent vocals in the separated stem. Also drop runs of the same text repeated over silence, a known Whisper failure.
 - Supplied lyrics (`.txt` or `.lrc`, given explicitly or found as matching files) imply `--music`.
