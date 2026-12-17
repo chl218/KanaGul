@@ -18,7 +18,7 @@ dependencies = [
     "rich>=15.0.0",
     "soundfile>=0.14.0",
     "stable-ts>=2.19.1",
-    "torch>=2.11.0",
+    "torch>=2.13.0,<2.14",
     "torchaudio>=2.11.0",
     "unidic-lite>=1.0.8",
 ]
@@ -37,8 +37,8 @@ dev = [
 ]
 
 [[tool.uv.index]]
-name = "pytorch-cu128"
-url = "https://download.pytorch.org/whl/cu128"
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
 explicit = true
 
 [tool.pytest.ini_options]
@@ -52,5 +52,5 @@ markers = [
 ]
 
 [tool.uv.sources]
-torch = { index = "pytorch-cu128" }
-torchaudio = { index = "pytorch-cu128" }
+torch = { index = "pytorch-cu126" }
+torchaudio = { index = "pytorch-cu126" }

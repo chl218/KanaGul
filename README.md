@@ -112,10 +112,17 @@ Chinese (pypinyin, pycantonese, OpenCC) is not built yet.
   - `g2pk2` 0.0.3: not offline. It downloads the NLTK `cmudict` corpus on import and
     pip-installs `python-mecab-ko` the first time it is used.
 
+## PyTorch build
+
+torch 2.13.0+cu126 from the PyTorch cu126 index (CUDA 12.x, so CTranslate2 finds the cuBLAS 12 and
+cuDNN 9 DLLs in torch/lib). 2.13 is the first release that fixes PYSEC-2025-194. There is no
+cu128 or cu129 build of torch 2.13 for Windows, and cu130 would ship cuBLAS 13 and break Whisper.
+torchaudio has no 2.13 Windows build, so 2.11.0+cu126 is used (kanagul needs only what Demucs does).
+
 ## Vocal separation
 
 - **Separator:** `demucs` 4.1.0 from PyPI (Meta's package; it resolves cleanly against
-  Python 3.13 and the CUDA torch 2.11 build, so no fork is needed). On Intel macOS the
+  Python 3.13 and the CUDA torch 2.13 build, so no fork is needed). On Intel macOS the
   lock falls back to demucs 4.0.1, because 4.1.0 needs numpy < 2 there; that platform is
   not supported anyway.
 - Only the model code (`demucs.htdemucs`, `demucs.apply`) is used. `demucs.pretrained`
