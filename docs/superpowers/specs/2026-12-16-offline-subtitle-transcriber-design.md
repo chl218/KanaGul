@@ -181,6 +181,16 @@ kanagul <inputs...> [options]   # files and/or folders
 - **Overflow on derived tracks (my call):** romanization and English may use up to **3 lines** of about 42 characters. If tests show derived text often overflows even so, tighten the native caption limits (shorter captions) rather than letting the timing differ between tracks.
 - With lyrics, **one lyric line = one caption**. A long line is wrapped, never split.
 
+### Timing rules (decided with the user, 2026-12-17)
+These apply to every caption on every track, whether timed from Whisper, from alignment or from an `.lrc`. The SRT is written with these adjustments; the report's times stay the raw audio times.
+- **In-time: never late.** A caption starts at the first syllable or slightly before it. Target lead **0.1 s** (about 3 frames) before the vocal onset. Allowed window: up to **0.25 s early**, and **0 s late**. A caption that starts after the vocals come in is a defect.
+- **Out-time: linger.** A caption stays up about **0.5 s** past the end of the vocals so the viewer can finish reading, unless the next caption needs the screen sooner.
+- **Minimum duration:** **1.0 s** (in the 0.8–1 s practice range), so nothing flashes.
+- **Gap between cues:** at least **2 frames** between one caption's end and the next caption's start, taken as **0.084 s** (2 frames at 24 fps, which is also at least 2 frames at 30 and 60 fps). The frame rate isn't known, because kanagul only sees audio.
+- **Priority when they conflict:** never late > gap > minimum duration > linger > lead. The previous caption's end is pulled back to make room. The next caption's start is never pushed later.
+- **Shot changes:** not applied. kanagul only sees the audio of a finished export and can't detect cuts. Snapping to cuts is left to the editor in Resolve.
+- **Accuracy target:** at least **98 %** of reference lines start inside the window above, measured against the reference timelines (see Testing).
+
 ### Song mode (`--music`)
 - Pipeline: extract audio → Demucs separates the vocals (on the GPU) → Whisper transcribes **the vocals stem** with VAD **off** (or aligns lyrics, see below) → captions.
 - Captions follow sung phrases and break at pauses in the vocals.
