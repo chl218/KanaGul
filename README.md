@@ -31,18 +31,23 @@ by its native text, and has `gpt-oss:20b` judge whether the meanings agree (mean
 wording). Lines whose lyric is already English are skipped. Output goes to the gitignored
 `samples/probe/`.
 
-Result with the shipped prompt and batch size (no tuning needed), one run per song:
+Result with the shipped prompt and batch size (no tuning needed), one run per song, judged
+with a symmetric rule (our line must not omit or contradict the published meaning; extra
+published text that belongs to a neighbouring line, and wording or style, are not differences):
 
-| Song language | Judged lines | Same meaning |
-|---|---|---|
-| Japanese | 13 | 12 (92%) |
-| Korean | 19 | 16 (84%) |
+| Song language | Captions | Match exact / fuzzy / none | English-lyric skipped | Judged n | Same meaning |
+|---|---|---|---|---|---|
+| Japanese | 32 | 18 / 13 / 1 | 12 | 13 | 12 (92%) |
+| Korean | 51 | 3 / 44 / 4 | 2 | 19 | 16 (84%) |
 
-- The few mismatches were of three kinds: our line covering only half of a longer
-  published line (a caption-splitting artefact, not a translation error), a near-synonym
-  the judge treated as a change, and one line where the published English is a looser
-  paraphrase than ours.
-- Samples are small, and a published translation is itself an interpretation. Treat
-  these as a sanity check, not a benchmark.
+- n is small, Blue's pairing is mostly fuzzy (the .lrc splits lines differently from the
+  published pairs), and the margin is thin: one more mismatch would put Blue under 80%.
+  Treat these as a sanity check, not a benchmark.
+- Remaining mismatches: one dropped nuance (a question turned into a statement), one
+  near-synonym verb that shifts the sense slightly, and units where our line covers only
+  part of a longer published line, so the judge sees an omission or a change of subject.
+  The last kind is a matching artefact, not a translation error.
+- A first attempt that judged each caption on its own, with plain text matching, gave Korean
+  58%. That was caused by line splitting, so the probe now judges per published pair.
 - Ollama sometimes fails a model load with a CUDA init error right after another model
   was unloaded. The probe waits and retries.
