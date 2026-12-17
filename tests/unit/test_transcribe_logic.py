@@ -11,12 +11,16 @@ from kanagul.models import Word
 from kanagul.transcribe import (
     AlignedLine,
     MonotonicProgress,
+    detection_windows,
     Transcriber,
     _read_wav,
     fill_unplaced,
     lines_from_segments,
     low_conf_spans,
+    normalize_for_match,
     pick_language,
+    vote_languages,
+    window_starts,
     words_from_segments,
 )
 
@@ -83,12 +87,20 @@ def test_fill_unplaced_nothing_to_fill():
     assert fill_unplaced([], 5.0) == ([], [])
 
 
+def _line_seg(start, end, text, prob=0.9):
+    """A segment whose words spell `text` (one word per space-separated token)."""
+    toks = text.split() or [text]
+    step = (end - start) / len(toks)
+    words = [_w(start + i * step, start + (i + 1) * step, " " + t, prob) for i, t in enumerate(toks)]
+    return _seg(start, end, words)
+
+
 def test_lines_from_segments_maps_in_order_with_confidence():
     segs = [
-        _seg(1.0, 2.0, [_w(1.0, 1.5, "a", 0.8), _w(1.5, 2.0, "b", 0.6)]),
-        _seg(3.0, 4.0, [_w(3.0, 4.0, "c", 0.9)]),
+        _seg(1.0, 2.0, [_w(1.0, 1.5, " la", 0.8), _w(1.5, 2.0, " la", 0.6)]),
+        _seg(3.0, 4.0, [_w(3.0, 4.0, " da", 0.9)]),
     ]
-    out = lines_from_segments(segs, 2)
+    out = lines_from_segments(segs, ["la la", "da"])
     assert out[0] == AlignedLine(1.0, 2.0, pytest.approx(0.7))
     assert out[1] == AlignedLine(3.0, 4.0, pytest.approx(0.9))
 
@@ -96,15 +108,103 @@ def test_lines_from_segments_maps_in_order_with_confidence():
 def test_lines_from_segments_low_confidence_or_no_words_is_none():
     low = LOW_ALIGN_CONF - 0.1
     segs = [_seg(0, 1, [_w(0, 1, "a", low)]), _seg(1, 2, []), _seg(2, 3, None)]
-    assert lines_from_segments(segs, 3) == [None, None, None]
+    assert lines_from_segments(segs, ["a", "b", "c"]) == [None, None, None]
 
 
 def test_lines_from_segments_count_mismatch_does_not_crash():
-    segs = [_seg(0, 1, [_w(0, 1, "a", 0.9)])]
-    out = lines_from_segments(segs, 3)
+    out = lines_from_segments([_line_seg(0, 1, "a")], ["a", "b", "c"])
     assert out[0] == AlignedLine(0, 1, 0.9) and out[1:] == [None, None]
-    many = [_seg(i, i + 1, [_w(i, i + 1, "x", 0.9)]) for i in range(4)]
-    assert len(lines_from_segments(many, 2)) == 2
+    many = [_line_seg(i, i + 1, "x") for i in range(4)]
+    assert len(lines_from_segments(many, ["x", "x"])) == 2
+
+
+def test_lines_from_segments_dropped_segment_mid_song_stays_local():
+    lines = ["one sun", "two moons", "three stars", "four winds", "five seas"]
+    segs = [_line_seg(i * 2, i * 2 + 1, t) for i, t in enumerate(lines) if i != 2]
+    out = lines_from_segments(segs, lines)
+    assert out[2] is None
+    assert [(o.start, o.end) for o in out if o] == [(0, 1), (2, 3), (6, 7), (8, 9)]
+
+
+def test_lines_from_segments_merged_segment_maps_to_none_not_neighbour():
+    lines = ["one sun", "two moons", "three stars"]
+    merged = _seg(2, 5, _line_seg(2, 3, "two moons").words + _line_seg(3, 5, "three stars").words)
+    out = lines_from_segments([_line_seg(0, 1, "one sun"), merged], lines)
+    assert out == [AlignedLine(0, 1, 0.9), None, None]
+
+
+def test_lines_from_segments_zero_duration_high_probability_is_none():
+    out = lines_from_segments([_line_seg(3, 3, "a b", prob=0.99), _line_seg(4, 5, "c")], ["a b", "c"])
+    assert out == [None, AlignedLine(4, 5, 0.9)]
+
+
+def test_lines_from_segments_ignores_case_space_and_punctuation():
+    segs = [_line_seg(0, 1, "Hello, World!"), _line_seg(1, 2, "\u541b\u3092 \u60f3\u3046\u3002")]
+    out = lines_from_segments(segs, ["hello world", "\u300c\u541b\u3092\u60f3\u3046\u300d"])
+    assert out == [AlignedLine(0, 1, 0.9), AlignedLine(1, 2, 0.9)]
+
+
+def test_lines_from_segments_repeated_chorus_matches_in_order():
+    lines = ["la la", "hey", "la la", "hey"]
+    segs = [_line_seg(0, 1, "la la"), _line_seg(4, 5, "la la"), _line_seg(6, 7, "hey")]
+    out = lines_from_segments(segs, lines)
+    assert out[0].start == 0 and out[1] is None and out[2].start == 4 and out[3].start == 6
+
+
+def test_lines_from_segments_symbol_only_line_is_none():
+    out = lines_from_segments([_line_seg(0, 1, "\u266a")], ["\u266a"])
+    assert out == [None]
+
+
+def test_normalize_for_match():
+    assert normalize_for_match("  Hello,  WORLD! \u266a") == "helloworld"
+    assert normalize_for_match("\u541b\u3092\u3001\u60f3\u3046") == "\u541b\u3092\u60f3\u3046"
+
+
+def test_window_starts_spread_and_non_overlapping():
+    assert window_starts(10, 30, 5) == [0]
+    assert window_starts(30, 30, 5) == [0]
+    assert window_starts(70, 30, 5) == [0, 40]
+    starts = window_starts(1000, 30, 5)
+    assert len(starts) == 5 and starts[0] == 0 and starts[-1] == 970
+    assert all(b - a >= 30 for a, b in zip(starts, starts[1:]))
+
+
+def test_detection_windows_skip_leading_instrumental():
+    # 300 s file, voice from 60 s on: windows start at the onset, spread to the end
+    starts = detection_windows(300, [(60, 120), (150, 290)], window=30, max_windows=5)
+    assert starts[0] == 60 and starts[-1] == 270 and len(starts) == 5
+
+
+def test_detection_windows_drop_windows_without_voice():
+    starts = detection_windows(300, [(60, 70), (280, 290)], window=30, max_windows=5)
+    assert starts == [60, 270]
+
+
+def test_detection_windows_no_voice_uses_start_of_file():
+    assert detection_windows(300, [], window=30, max_windows=5) == [0, 67, 135, 202, 270]
+    assert detection_windows(10, [], window=30, max_windows=5) == [0]
+
+
+def test_detection_windows_late_onset_shifts_back_to_a_full_window():
+    assert detection_windows(65, [(58, 65)], window=30, max_windows=5) == [35]
+
+
+def test_vote_languages_leading_instrumental():
+    windows = [
+        {"en": 0.30, "ja": 0.10, "fr": 0.20},
+        {"ja": 0.85, "en": 0.05},
+        {"ja": 0.80, "ko": 0.10},
+        {"ja": 0.90},
+    ]
+    assert vote_languages(windows) == "ja"
+
+
+def test_vote_languages_sums_only_supported():
+    windows = [{"fr": 0.9, "ko": 0.05}, {"fr": 0.9, "ko": 0.02, "en": 0.01}]
+    assert vote_languages(windows) == "ko"
+    with pytest.raises(ValueError):
+        vote_languages([])
 
 
 def test_words_from_segments_flattens_and_strips():
@@ -170,7 +270,7 @@ def _fake_transcriber(model):
 
 
 def test_align_skips_blank_lines_and_maps_back(tmp_path):
-    fake = _FakeModel([_seg(0, 1, [_w(0, 1, "a", 0.9)]), _seg(2, 3, [_w(2, 3, "b", 0.9)])])
+    fake = _FakeModel([_line_seg(0, 1, "la la"), _line_seg(2, 3, "da da")])
     t = _fake_transcriber(fake)
     out = t.align(_write_wav(tmp_path / "v.wav", 1600), ["la  la", "  ", "da da"], "ja")
     assert out == [AlignedLine(0, 1, 0.9), None, AlignedLine(2, 3, 0.9)]

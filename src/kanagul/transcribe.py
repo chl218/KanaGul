@@ -10,6 +10,7 @@ import gc
 import io
 import os
 import sys
+import unicodedata
 import wave
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from kanagul.models import LANGS, Lang, Word
 WHISPER_MODEL = "whisper-large-v3"
 _SAMPLE_RATE = 16000
 _DETECT_SECONDS = 30
+_DETECT_WINDOWS = 5
 
 
 @dataclass
@@ -95,22 +97,109 @@ def _mean_prob(words: Sequence[Any]) -> float:
     return sum(probs) / len(probs)
 
 
-def lines_from_segments(segments: Sequence[Any], n_lines: int) -> list[AlignedLine | None]:
-    """Map aligned segments to lyric lines in order.
+def normalize_for_match(text: str) -> str:
+    """Casefolded text without whitespace, punctuation (P*) or symbols (S*).
 
-    A line with no words, or with mean word probability below LOW_ALIGN_CONF,
-    becomes None. Lines without a segment become None; extra segments are ignored.
+    NFKC first, so full-width and half-width forms compare equal. CJK characters
+    are kept and compared one by one.
     """
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(
+        ch for ch in text if not ch.isspace() and unicodedata.category(ch)[0] not in "PS"
+    )
+
+
+def _match_in_order(seg_keys: list[str], line_keys: list[str]) -> dict[int, int]:
+    """Largest monotonic pairing of equal, non-empty keys (LCS). Returns line -> segment."""
+    n, m = len(seg_keys), len(line_keys)
+    best = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            if seg_keys[i] and seg_keys[i] == line_keys[j]:
+                best[i][j] = best[i + 1][j + 1] + 1
+            else:
+                best[i][j] = max(best[i + 1][j], best[i][j + 1])
+    pairs: dict[int, int] = {}
+    i = j = 0
+    while i < n and j < m:
+        if seg_keys[i] and seg_keys[i] == line_keys[j] and best[i][j] == best[i + 1][j + 1] + 1:
+            pairs[j] = i
+            i, j = i + 1, j + 1
+        elif best[i + 1][j] >= best[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    return pairs
+
+
+def lines_from_segments(segments: Sequence[Any], lines: Sequence[str]) -> list[AlignedLine | None]:
+    """Map aligned segments to lyric lines by text, in order.
+
+    stable-ts does not guarantee one segment per line (it drops empty slices and
+    merges punctuation), so a segment is given to a line only when their
+    normalized texts match, pairing as many as possible without reordering. A
+    dropped or merged segment therefore leaves only its own lines None, instead of
+    shifting every later line. A matched line still becomes None if its segment
+    has no duration (stable-ts's failed words) or its mean word probability is
+    below LOW_ALIGN_CONF.
+    """
+    seg_words = [list(getattr(seg, "words", None) or []) for seg in segments]
+    seg_keys = [normalize_for_match("".join(w.word for w in words)) for words in seg_words]
+    line_keys = [normalize_for_match(line) for line in lines]
+    pairs = _match_in_order(seg_keys, line_keys)
     out: list[AlignedLine | None] = []
-    for i in range(n_lines):
-        seg = segments[i] if i < len(segments) else None
-        words = getattr(seg, "words", None) if seg is not None else None
-        if not words:
+    for j in range(len(lines)):
+        i = pairs.get(j)
+        if i is None:
             out.append(None)
             continue
+        seg, words = segments[i], seg_words[i]
         conf = _mean_prob(words)
-        out.append(None if conf < LOW_ALIGN_CONF else AlignedLine(seg.start, seg.end, conf))
+        if seg.end <= seg.start or conf < LOW_ALIGN_CONF:
+            out.append(None)
+        else:
+            out.append(AlignedLine(seg.start, seg.end, conf))
     return out
+
+
+def window_starts(voiced: int, window: int, max_windows: int) -> list[int]:
+    """Start offsets of up to `max_windows` non-overlapping windows spread evenly
+    over `voiced` units (samples or seconds). The first starts at 0, the last ends
+    at `voiced`. Shorter-than-a-window input gives one window at 0."""
+    count = max(1, min(max_windows, voiced // window))
+    if count == 1:
+        return [0]
+    span = voiced - window
+    return [i * span // (count - 1) for i in range(count)]
+
+
+def detection_windows(
+    total: int, speech: Sequence[tuple[int, int]], window: int, max_windows: int
+) -> list[int]:
+    """Where to listen for language detection (all values in the same unit).
+
+    Windows of raw audio (musical context helps Whisper) start at the first voice
+    and are spread to the end, so a long instrumental intro is skipped. A window
+    starting less than `window` before the end is moved back to a full window.
+    Windows with no voice in them are dropped; with no voice at all, the windows
+    are spread over the whole file.
+    """
+    onset = speech[0][0] if speech else 0
+    base = max(0, min(onset, total - window))
+    starts = [base + s for s in window_starts(total - base, window, max_windows)]
+    voiced = [s for s in starts if any(a < s + window and b > s for a, b in speech)]
+    return voiced or starts
+
+
+def vote_languages(per_window: Sequence[dict[str, float]]) -> Lang:
+    """Sum each window's language probabilities and pick the best among LANGS."""
+    if not per_window:
+        raise ValueError("no detection windows")
+    totals: dict[str, float] = {}
+    for probs in per_window:
+        for lang, p in probs.items():
+            totals[lang] = totals.get(lang, 0.0) + p
+    return pick_language(totals)
 
 
 def words_from_segments(segments: Sequence[Any]) -> list[Word]:
@@ -201,9 +290,23 @@ class Transcriber:
         return self._model
 
     def detect_language(self, wav16: Path) -> Lang:
-        audio = _read_wav(wav16, _DETECT_SECONDS)
-        _, _, all_probs = self._loaded().detect_language(audio=audio)
-        return pick_language(dict(all_probs))
+        """Sum language probabilities over up to _DETECT_WINDOWS 30 s windows.
+
+        Voice is found with faster-whisper's bundled Silero VAD (ONNX, offline,
+        default settings), and the windows are chosen by detection_windows. The
+        winner is the most probable language among LANGS.
+        """
+        from faster_whisper.vad import get_speech_timestamps
+
+        model = self._loaded()
+        audio = _read_wav(wav16)
+        speech = [(c["start"], c["end"]) for c in get_speech_timestamps(audio)]
+        window = _DETECT_SECONDS * _SAMPLE_RATE
+        per_window = []
+        for start in detection_windows(len(audio), speech, window, _DETECT_WINDOWS):
+            _, _, all_probs = model.detect_language(audio=audio[start : start + window])
+            per_window.append(dict(all_probs))
+        return vote_languages(per_window)
 
     def transcribe(
         self, wav16: Path, lang: Lang, vad: bool, on_progress: Callable[[float], None]
@@ -239,8 +342,9 @@ class Transcriber:
             result = model.align(audio, text, language=lang, original_split=True, verbose=None)
         if result is None:
             return out
-        for i, placed in zip(keep, lines_from_segments(result.segments, len(keep))):
-            out[i] = placed
+        placed = lines_from_segments(result.segments, [lines[i] for i in keep])
+        for i, line in zip(keep, placed):
+            out[i] = line
         return out
 
     def close(self) -> None:

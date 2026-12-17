@@ -56,6 +56,20 @@ def test_detect_language_japanese_sample(transcriber, tmp_path):
     assert transcriber.detect_language(clip) == "ja"
 
 
+def test_detect_language_skips_leading_instrumental(transcriber, tmp_path):
+    if not SAMPLE.is_file():
+        pytest.skip(f"sample not present: {SAMPLE.name} (samples/ is gitignored)")
+    song = extract_audio(SAMPLE, tmp_path / "full.wav", 16000, 1)
+    clip = tmp_path / "intro_then_song.wav"
+    args = [
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", "sine=f=440:d=35:sample_rate=16000", "-t", "30", "-i", str(song),
+        "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1", "-ac", "1", "-ar", "16000", str(clip),
+    ]  # fmt: skip
+    subprocess.run(args, check=True, capture_output=True)
+    assert transcriber.detect_language(clip) == "ja"
+
+
 def test_close_frees_vram(tmp_path):
     import torch
 
