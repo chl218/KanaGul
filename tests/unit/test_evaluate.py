@@ -187,9 +187,9 @@ def _fake_judge(items):
 
 
 def test_translation_accuracy_with_a_fake_judge():
-    units = [ev.EnglishUnit(0.0, 4.0, "r1", "s1"), ev.EnglishUnit(4.0, 8.0, "r2", "s2"),
-             ev.EnglishUnit(8.0, 12.0, "r3", "s3"), ev.EnglishUnit(12.0, 16.0, "r4", "s4"),
-             ev.EnglishUnit(16.0, 20.0, "r5", "s5"), ev.EnglishUnit(20.0, 24.0, "r6", "s6")]  # fmt: skip
+    srcs = ["alpha bravo", "charlie delta", "echo foxtrot", "golf hotel", "india juliet", "kilo lima"]
+    units = [ev.EnglishUnit(4.0 * i, 4.0 * i + 4.0, f"r{i + 1}", src) for i, src in enumerate(srcs)]
+    native = [srcs[0], srcs[0], srcs[1], srcs[2], srcs[4], srcs[5]]  # captions: unit 1 twice, then 2, 3, 5, 6
     caps = [
         Caption(0.0, 2.0, "ok one"), Caption(2.0, 4.0, "ok two"),  # joined for unit 1
         Caption(4.0, 8.0, "bad"),                                  # judged different, distorted, unnatural
@@ -203,8 +203,8 @@ def test_translation_accuracy_with_a_fake_judge():
         asked.extend(items)
         return _fake_judge(items)
 
-    r = ev.translation_accuracy(units, caps, judge)
-    assert asked[0] == ("ok one ok two", "r1", "s1") and len(asked) == 4
+    r = ev.translation_accuracy(units, caps, judge, native)
+    assert asked[0] == ("ok one ok two", "r1", "alpha bravo") and len(asked) == 4
     assert (r.total, r.failed_units, r.missing_units) == (6, 1, 1)
     assert r.same_emotion == 4 - 1 and r.distortions == 3  # bad + failed + missing
     assert r.imagery_lines == 2 and r.imagery_kept == 1
@@ -213,13 +213,14 @@ def test_translation_accuracy_with_a_fake_judge():
     assert r.clean_pct == pytest.approx(3 / 6)
     assert r.imagery_pct is None  # fewer than 3 imagery lines
     assert r.natural_pct == pytest.approx(3 / 6)
-    assert ev.translation_accuracy([], caps, judge).same_emotion_pct == 1.0
+    assert ev.translation_accuracy([], caps, judge, native).same_emotion_pct == 1.0
 
 
 def test_unjudged_items_leave_every_denominator():
-    units = [ev.EnglishUnit(0, 4, "r1", "s1"), ev.EnglishUnit(4, 8, "r2", "s2"), ev.EnglishUnit(8, 12, "r3", "s3")]
+    srcs = ["alpha bravo", "charlie delta", "echo foxtrot"]
+    units = [ev.EnglishUnit(4 * i, 4 * i + 4, f"r{i + 1}", src) for i, src in enumerate(srcs)]
     caps = [Caption(0, 4, "ok a"), Caption(4, 8, "ok b"), Caption(8, 12, "ok c")]
-    r = ev.translation_accuracy(units, caps, lambda items: [_fake_judge(items)[0], None, _fake_judge(items)[2]])
+    r = ev.translation_accuracy(units, caps, lambda items: [_fake_judge(items)[0], None, _fake_judge(items)[2]], srcs)
     assert (r.total, r.unjudged, r.same_emotion, r.natural) == (2, 1, 2, 2)
     assert r.same_emotion_pct == 1.0 and r.literal_f1 is not None
 
@@ -237,36 +238,86 @@ def test_aligned_fraction_counts_lrc_lines_not_merged_fragments():
     assert res.aligned_fraction == 1.0 and res.reliable and res.cer == 0.0
 
 
-def test_caption_goes_to_the_unit_with_the_nearest_start_within_the_lead():
-    units = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(4.0, 8.0, "r2", "s"), ev.EnglishUnit(20.0, 24.0, "r3", "s")]
-    caps = [
-        Caption(0.0, 7.0, "long"),        # starts in unit 1 only
-        Caption(3.95, 8.0, "early"),      # inside unit 1's span and 0.05 s before unit 2: nearest start wins
-        Caption(3.6, 5.0, "early2"),      # 0.4 s before unit 2 (within the 0.5 s lead), 3.6 s after unit 1
-        Caption(19.6, 21.0, "lead"),      # 0.4 s before unit 3
-        Caption(10.0, 12.0, "orphan"),    # in no unit
-        Caption(19.4, 21.0, "toolate"),   # 0.6 s before unit 3: outside the lead
-    ]
-    owned, unowned = ev.assign_captions(units, caps)
-    assert [[c.text for c in o] for o in owned] == [["long"], ["early", "early2"], ["lead"]]
-    assert unowned == 2
-    assert ev.OWNERSHIP_LEAD_S == 0.5
+SRC = ["alpha bravo charlie", "delta echo foxtrot", "golf hotel india", "juliet kilo lima", "mike november oscar"]
 
 
-def test_caption_equidistant_between_two_units_goes_to_the_later_one():
-    units = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(4.0, 8.0, "r2", "s")]
-    owned, _ = ev.assign_captions(units, [Caption(2.0, 3.0, "mid")])
-    assert [[c.text for c in o] for o in owned] == [["mid"], []]  # 2.0 is inside unit 1 only (unit 2 starts 4.0, lead 0.5)
-    owned, _ = ev.assign_captions(units, [Caption(3.7, 5.0, "x")])
-    assert [[c.text for c in o] for o in owned] == [[], ["x"]]
-    tie = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(0.4, 8.0, "r2", "s")]
-    owned, _ = ev.assign_captions(tie, [Caption(0.2, 5.0, "t")])
-    assert [[c.text for c in o] for o in owned] == [[], ["t"]]
+def _units(starts, sources=SRC):
+    return [ev.EnglishUnit(s, s + 3.0, f"r{i}", src) for i, (s, src) in enumerate(zip(starts, sources))]
+
+
+def _names(owned):
+    return [[c.text for c in o] for o in owned]
+
+
+def test_caption_starting_well_before_its_line_is_paired_by_text_not_time():
+    units = _units([0.0, 4.0, 8.0])
+    caps = [Caption(2.5, 5.0, "e1")]  # starts 1.5 s before unit 2, inside unit 1's span
+    owned, unowned = ev.assign_captions(units, caps, ["delta echo foxtrot"])
+    assert _names(owned) == [[], ["e1"], []] and unowned == 0
+
+
+def test_repeated_chorus_pairs_with_the_nearby_occurrence():
+    units = [ev.EnglishUnit(30.0, 33.0, "r", "golf hotel india"), ev.EnglishUnit(120.0, 123.0, "r", "golf hotel india")]
+    owned, _ = ev.assign_captions(units, [Caption(119.0, 122.0, "chorus")], ["golf hotel india"])
+    assert _names(owned) == [[], ["chorus"]]
+    owned, _ = ev.assign_captions(units, [Caption(29.0, 32.0, "chorus")], ["golf hotel india"])
+    assert _names(owned) == [["chorus"], []]
+
+
+def test_caption_joining_two_lines_is_owned_by_both():
+    units = _units([0.0, 4.0, 8.0, 12.0, 16.0])
+    caps = [Caption(8.0, 14.0, "merged")]
+    owned, unowned = ev.assign_captions(units, caps, ["golf hotel india juliet kilo lima"])
+    assert _names(owned) == [[], [], ["merged"], ["merged"], []] and unowned == 0
+
+
+def test_caption_with_unrelated_text_is_owned_by_no_unit():
+    units = _units([0.0, 4.0])
+    owned, unowned = ev.assign_captions(units, [Caption(0.0, 3.0, "x")], ["qqqq zzzz wwww"])
+    assert _names(owned) == [[], []] and unowned == 1
+    owned, unowned = ev.assign_captions(units, [Caption(0.0, 3.0, "x")], [""])
+    assert unowned == 1
+
+
+def test_only_units_near_the_caption_are_candidates():
+    units = [ev.EnglishUnit(0.0, 3.0, "r", "golf hotel india"), ev.EnglishUnit(100.0, 103.0, "r", "alpha bravo charlie")]
+    owned, unowned = ev.assign_captions(units, [Caption(50.0, 52.0, "far")], ["golf hotel india"])
+    assert _names(owned) == [[], []] and unowned == 1  # the matching unit is 47 s away
+
+
+def test_equal_similarity_goes_to_the_unit_nearest_in_start():
+    units = [ev.EnglishUnit(0.0, 3.0, "r", "golf hotel india"), ev.EnglishUnit(6.0, 9.0, "r", "golf hotel india")]
+    owned, _ = ev.assign_captions(units, [Caption(5.0, 8.0, "t")], ["golf hotel india"])
+    assert _names(owned) == [[], ["t"]]
+
+
+def test_text_is_normalized_and_converted_like_the_cer():
+    units = _units([0.0], ["Golf, Hotel India!"])
+    owned, _ = ev.assign_captions(units, [Caption(0.0, 3.0, "x")], ["golf hotel india"])
+    assert _names(owned) == [["x"]]
+    owned, _ = ev.assign_captions(units, [Caption(0.0, 3.0, "x")], ["GOLF-hotel-INDIA"], convert=str.lower)
+    assert _names(owned) == [["x"]]
+
+
+def test_merged_caption_is_judged_against_the_joined_reference():
+    units = _units([0.0, 4.0])
+    seen = []
+
+    def judge(items):
+        seen.extend(items)
+        return _fake_judge(items)
+
+    r = ev.translation_accuracy(units, [Caption(0.0, 7.0, "ok both")], judge, ["alpha bravo charlie delta echo foxtrot"])
+    assert seen == [("ok both", "r0 r1", "alpha bravo charlie delta echo foxtrot")] * 2
+    assert (r.total, r.missing_units, r.unowned_captions) == (2, 0, 0)
 
 
 def test_a_lingering_caption_does_not_give_the_next_unit_a_caption_and_orphans_are_counted():
-    units = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(6.0, 10.0, "r2", "s")]
-    r = ev.translation_accuracy(units, [Caption(0.0, 7.0, "ok long"), Caption(12.0, 14.0, "ok stray")], _fake_judge)
+    units = [ev.EnglishUnit(0.0, 4.0, "r1", "alpha bravo charlie"), ev.EnglishUnit(6.0, 10.0, "r2", "delta echo foxtrot")]
+    r = ev.translation_accuracy(
+        units, [Caption(0.0, 7.0, "ok long"), Caption(12.0, 14.0, "ok stray")], _fake_judge,
+        ["alpha bravo charlie", "qqqq zzzz"],
+    )  # fmt: skip
     assert r.missing_units == 1 and r.total == 2 and r.unowned_captions == 1
 
 
@@ -275,7 +326,7 @@ def test_literal_f1_is_report_only_and_token_based():
     assert ev.word_f1("rain", "sun") == 0.0
     assert ev.word_f1("a b c d", "a b x y") == pytest.approx(0.5)
     units = [ev.EnglishUnit(0, 4, "a b", "s")]
-    r = ev.translation_accuracy(units, [Caption(0, 4, "a b")], _fake_judge)
+    r = ev.translation_accuracy(units, [Caption(0, 4, "a b")], _fake_judge, ["s"])
     assert r.literal_f1 == 1.0
 
 
@@ -406,7 +457,7 @@ def _result(**kw):
         stem="x", lang="ja", captions=1, seconds=12.0, return_code=0,
         onset=ev.onset_accuracy([1.0], [1.0]), coverage=ev.vocal_coverage([(0.0, 2.0)], [Caption(0, 2, "t")]),
         transcription=ev.TranscriptionResult(cer=0.01, aligned_fraction=1.0, txt_only_accuracy=0.5, reference_kind="lrc"),
-        translation=ev.translation_accuracy([ev.EnglishUnit(0, 2, "r", "s")], [Caption(0, 2, "ok")], _fake_judge),
+        translation=ev.translation_accuracy([ev.EnglishUnit(0, 2, "r", "s")], [Caption(0, 2, "ok")], _fake_judge, ["s"]),
         readable=1.0, lrc_lines=10, unplaced_lrc=1, failed_captions=0, retried=0, judge=ev.JudgeStats(),
         timing=ev.timing_rules([Caption(0, 2, "t")], [(0.0, 2.0)]), roman=None,
     )  # fmt: skip
@@ -424,7 +475,7 @@ def test_formatted_result_has_numbers_only_and_the_f1_band():
 
 
 def test_failures_name_every_miss_with_the_required_messages():
-    bad = ev.translation_accuracy([ev.EnglishUnit(0, 2, "r", "s")], [Caption(0, 2, "zzz")], _fake_judge)
+    bad = ev.translation_accuracy([ev.EnglishUnit(0, 2, "r", "s")], [Caption(0, 2, "zzz")], _fake_judge, ["s"])
     assert any("same emotion" in m for m in ev.failures(_result(translation=bad)))
     assert any("transcription 50.0 %" in m for m in ev.failures(_result(
         transcription=ev.TranscriptionResult(0.5, 1.0, 0.5, "lrc"))))  # fmt: skip
@@ -433,7 +484,7 @@ def test_failures_name_every_miss_with_the_required_messages():
     assert msgs == ["transcription reference unreliable: only 50 % of .lrc lines aligned"]
     assert ev.failures(_result(unplaced_lrc=3)) == ["placement unreliable: only 70 % of .lrc lines placed"]
     assert any("readable" in m for m in ev.failures(_result(readable=0.9)))
-    unjudged = ev.translation_accuracy([ev.EnglishUnit(0, 2, "r", "s")], [Caption(0, 2, "ok")], lambda i: [None])
+    unjudged = ev.translation_accuracy([ev.EnglishUnit(0, 2, "r", "s")], [Caption(0, 2, "ok")], lambda i: [None], ["s"])
     assert any("unjudged" in m for m in ev.failures(_result(translation=unjudged)))
 
 
@@ -502,3 +553,14 @@ def test_run_song_scores_and_deletes_outputs_unless_keep(tmp_path, monkeypatch):
     kept.mkdir()
     _, work2 = _run(kept, monkeypatch, keep=True)
     assert (work2 / "song" / "out" / "song.ja.srt").is_file()
+
+
+def test_english_captions_take_the_native_text_that_starts_nearest():
+    en = [Caption(1.0, 2.0, "e1"), Caption(5.0, 6.0, "e2")]
+    nat = [Caption(1.02, 2.0, "n1"), Caption(4.9, 6.0, "n2")]
+    assert ev._native_texts(en, nat) == ["n1", "n2"]
+    assert ev._native_texts(en, []) == ["", ""]
+
+
+def test_the_report_says_translation_is_paired_by_text():
+    assert "paired with reference lines by text" in ev.format_result(_result())

@@ -35,7 +35,10 @@ JUDGE_BATCH = 5
 ALIGN_MIN_RATIO = 0.7  # romanization similarity for a fuzzy line alignment
 ALIGN_RELIABLE = 0.9  # share of .lrc lines that must align for a reference to count
 PLACEMENT_MIN = 0.8  # share of .lrc lines that must be placed for the translation to count
-OWNERSHIP_LEAD_S = 0.5  # a caption may start this long before the unit it translates and still belong to it
+PAIRING_WINDOW_S = 8.0  # a caption may pair with units whose span lies within this many seconds of it
+PAIRING_MIN_SIM = 0.3  # native-text similarity a caption needs to be owned by a unit
+PAIRING_TIE = 0.05  # similarities this close are a tie: the unit nearest in start time wins
+PAIRING_MAX_RUN = 3  # a merged caption may span up to this many consecutive units
 _EPS = 1e-6
 
 
@@ -359,8 +362,8 @@ class TranslationResult:
     imagery_lines: int
     imagery_kept: int
     failed_units: int  # units whose output holds a [translation failed] caption
-    missing_units: int  # units with no caption starting in them (or within 0.5 s before)
-    unowned_captions: int = 0  # captions that start in no unit's span (or its 0.5 s lead)
+    missing_units: int  # units no caption was paired with
+    unowned_captions: int = 0  # captions whose native text matches no unit
     unjudged: int = 0  # judge never gave a usable answer: left out of every denominator
     literal_f1: float | None = None  # report only
 
@@ -397,22 +400,61 @@ def word_f1(ours: str, reference: str) -> float:
     return 2 * p * r / (p + r)
 
 
-def assign_captions(
-    units: Sequence[EnglishUnit], captions: Sequence[Caption]
-) -> tuple[list[list[Caption]], int]:
-    """Captions per unit, and how many captions no unit owns.
+def _pair_captions(
+    units: Sequence[EnglishUnit],
+    captions: Sequence[Caption],
+    native: Sequence[str],
+    convert: Callable[[str], str] | None = None,
+) -> tuple[list[tuple[int, ...] | None], int]:
+    """For each caption, the consecutive units that own it (None if no unit does), and how many captions are unowned.
 
-    A caption is a candidate for a unit when its start lies in [unit.start - 0.5, unit.end); of the candidates
-    it goes to the unit whose start is nearest, ties to the later unit. So no caption is joined into two units.
+    `native[i]` is the native-track text of `captions[i]`. A caption goes to the unit (or run of 2-3 consecutive
+    units, joined) whose native reference text it matches best by difflib ratio of at least PAIRING_MIN_SIM.
+    Only units whose span, widened by PAIRING_WINDOW_S each side, overlaps the caption are considered. Ratios
+    within PAIRING_TIE are a tie: the candidate whose first unit starts nearest the caption wins, then the shorter run.
     """
-    out: list[list[Caption]] = [[] for _ in units]
+    if len(native) != len(captions):
+        raise ValueError("native must hold one text per caption")
+    prep = (lambda t: _normalize(convert(t))) if convert else _normalize
+    keys = [prep(u.source) for u in units]
+    owners: list[tuple[int, ...] | None] = []
     unowned = 0
-    for c in captions:
-        cands = [i for i, u in enumerate(units) if u.start - OWNERSHIP_LEAD_S - _EPS <= c.start < u.end - _EPS]
-        if not cands:
+    for c, text in zip(captions, native):
+        ck = prep(text.replace("\n", " "))
+        near = [
+            i for i, u in enumerate(units)
+            if keys[i] and u.start - PAIRING_WINDOW_S < c.end and c.start < u.end + PAIRING_WINDOW_S
+        ]  # fmt: skip
+        cands: list[tuple[float, tuple[int, ...]]] = []
+        if ck:
+            for i in near:
+                for n in range(1, PAIRING_MAX_RUN + 1):
+                    run = tuple(range(i, i + n))
+                    if all(j in near for j in run):
+                        sim = difflib.SequenceMatcher(None, ck, "".join(keys[j] for j in run), autojunk=False).ratio()
+                        cands.append((sim, run))
+        best = max((s for s, _ in cands), default=0.0)
+        if best < PAIRING_MIN_SIM - _EPS:
+            owners.append(None)
             unowned += 1
             continue
-        out[min(cands, key=lambda i: (abs(units[i].start - c.start), -units[i].start))].append(c)
+        tied = [r for s, r in cands if s >= best - PAIRING_TIE]
+        owners.append(min(tied, key=lambda r: (abs(units[r[0]].start - c.start), len(r))))
+    return owners, unowned
+
+
+def assign_captions(
+    units: Sequence[EnglishUnit],
+    captions: Sequence[Caption],
+    native: Sequence[str],
+    convert: Callable[[str], str] | None = None,
+) -> tuple[list[list[Caption]], int]:
+    """Captions per unit (a merged caption appears under every unit it spans), and how many no unit owns."""
+    owners, unowned = _pair_captions(units, captions, native, convert)
+    out: list[list[Caption]] = [[] for _ in units]
+    for c, run in zip(captions, owners):
+        for i in run or ():
+            out[i].append(c)
     return out, unowned
 
 
@@ -420,23 +462,37 @@ def translation_accuracy(
     units: Sequence[EnglishUnit],
     captions: Sequence[Caption],
     judge: Callable[[list[tuple[str, str, str]]], list[Verdict | None]],
+    native: Sequence[str],
+    convert: Callable[[str], str] | None = None,
 ) -> TranslationResult:
-    """Judge each reference English line against the captions that start in its sung span.
+    """Judge each reference English line against the captions paired with it by native text (not by time).
 
+    `native` is the native-track text of each caption. A caption that spans merged lines is judged once per
+    unit it spans, against the joined reference English and source of the whole run, so each unit still counts once.
     The judge gets (output, reference, source) triples. A unit whose output contains a placeholder, or that
     has no caption, is all-bad without asking the judge (imagery excluded: unknown). A unit the judge could not
     answer (None) is dropped from every denominator and counted in `unjudged`.
     """
-    owned, unowned = assign_captions(units, captions)
+    owners, unowned = _pair_captions(units, captions, native, convert)
+    owned: list[list[Caption]] = [[] for _ in units]
+    span: list[set[int]] = [set() for _ in units]  # the units a unit is judged together with
+    for c, run in zip(captions, owners):
+        for i in run or ():
+            owned[i].append(c)
+            span[i].update(run)
     pending: list[tuple[str, str, str]] = []
     failed = missing = 0
-    for u, caps in zip(units, owned):
+    for i, caps in enumerate(owned):
         if not caps:
             missing += 1
         elif any(TRANSLATION_FAILED in c.text for c in caps):
             failed += 1
         else:
-            pending.append((" ".join(c.text.replace("\n", " ") for c in caps), u.reference, u.source))
+            run = sorted(span[i])
+            pending.append((
+                " ".join(c.text.replace("\n", " ") for c in caps),
+                " ".join(units[j].reference for j in run), " ".join(units[j].source for j in run),
+            ))  # fmt: skip
     raw = judge(pending) if pending else []
     verdicts = [v for v in raw if v is not None]
     f1s = [word_f1(ours, ref) for (ours, ref, _), v in zip(pending, raw) if v is not None]
@@ -701,7 +757,7 @@ def format_result(r: SongResult) -> str:
         f"  transcription {_pct(tx.accuracy) if tx.reliable else 'unreliable'} "
         f"(CER {tx.cer:.3f} raw, reference = {tx.reference_kind}, {tx.aligned_fraction * 100:.0f} % of .lrc lines aligned; "
         f".txt-only {_pct(tx.txt_only_accuracy)} report only)",
-        f"  translation over {tr.total} judged lines; .lrc lines placed {_pct(r.placed_fraction)} "
+        f"  translation (captions paired with reference lines by text) over {tr.total} judged lines; .lrc lines placed {_pct(r.placed_fraction)} "
         f"({r.unplaced_lrc} of {r.lrc_lines} not placed); unjudged {tr.unjudged}:",
         f"    same emotion {_pct(tr.same_emotion_pct)} (target {_pct(SAME_EMOTION_TARGET)}), "
         f"zero distortion {_pct(tr.clean_pct)} ({tr.distortions} distorted, target 100 %), "
@@ -782,6 +838,13 @@ def load_references(samples: Path, stem: str, lang: str) -> References | None:
     return References([ln.start for ln in lines], texts, native, english, tri.roman if tri else None, keys, romanized)
 
 
+def _native_texts(english: Sequence[Caption], native: Sequence[Caption]) -> list[str]:
+    """Each English caption's native-track text: the native caption that starts nearest to it."""
+    if not native:
+        return ["" for _ in english]
+    return [min(native, key=lambda n: abs(n.start - e.start)).text for e in english]
+
+
 def _read_srt(path: Path) -> list[Caption]:
     from kanagul.srt import parse_srt
 
@@ -840,7 +903,8 @@ def run_song(
     stats = JudgeStats()
     try:
         translation = translation_accuracy(
-            units, english, lambda items: judge_with_ollama(client, judge_model, items, stats=stats)
+            units, english, lambda items: judge_with_ollama(client, judge_model, items, stats=stats),
+            _native_texts(english, native), convert,
         )
     finally:
         client.unload(judge_model)
