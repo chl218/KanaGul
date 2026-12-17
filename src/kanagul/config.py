@@ -1,0 +1,34 @@
+﻿"""Constants shared by every kanagul module."""
+
+import os
+from pathlib import Path
+
+MAX_CHARS_LATIN = 42
+MAX_CHARS_CJK = 16
+MAX_LINES_NATIVE = 2
+MAX_LINES_DERIVED = 3
+MIN_CAPTION_S = 1.0
+MAX_CAPTION_SPEECH_S = 6.0
+MAX_CAPTION_MUSIC_S = 8.0
+
+TRANSLATE_BATCH = 20
+TRANSLATE_CONTEXT = 5
+TRANSLATION_FAILED = "[translation failed]"
+
+DEFAULT_LLM = "qwen3.5:9b"
+DEFAULT_CHECK_LLM = "gpt-oss:20b"
+DEFAULT_OLLAMA_URL = "http://localhost:11434"
+DEFAULT_WHISPER = "large-v3"
+PHASED_MODEL_BYTES = 8 * 1024**3
+
+SILENCE_DB = -45.0
+LOW_CONF_LOGPROB = -1.0
+LOW_ALIGN_CONF = 0.5
+
+
+def models_dir() -> Path:
+    """Model cache folder: $KANAGUL_HOME/models, else ~/.cache/kanagul/models."""
+    home = os.environ.get("KANAGUL_HOME")
+    if home:
+        return Path(home) / "models"
+    return Path.home() / ".cache" / "kanagul" / "models"

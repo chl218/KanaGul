@@ -1,0 +1,38 @@
+[project]
+name = "kanagul"
+version = "0.1.0"
+description = "Offline CLI that makes SRT subtitle tracks from songs"
+readme = "README.md"
+authors = [
+    { name = "chl218", email = "chaoli.cse@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+kanagul = "kanagul.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.17,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pip-audit",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not gpu and not ollama and not e2e and not network'"
+markers = [
+    "gpu: needs CUDA and the models",
+    "ollama: needs a live Ollama",
+    "e2e: needs samples/",
+    "network: needs network access",
+]
