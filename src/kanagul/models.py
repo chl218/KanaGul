@@ -38,6 +38,9 @@ class FlagReason(StrEnum):
     TRANSLATION_FAILED = "translation failed"
     CHECK_MISMATCH = "check: meaning mismatch"
     CHECK_FAILED = "check could not run"
+    PERSPECTIVE_FLIP = "check: perspective changes without a cue"
+    STIFF_ENGLISH = "check: stiff or literal English"
+    READING_SPEED = "reading speed above 20 characters per second"
     PUBLISHED_IGNORED = "published file ignored"
     UNKNOWN_CHARACTERS = "unknown characters in romanization"
 

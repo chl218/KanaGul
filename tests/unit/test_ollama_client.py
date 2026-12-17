@@ -33,6 +33,19 @@ def test_chat_json_payload():
     assert body["options"] == {"temperature": 0.2}
 
 
+def test_chat_json_schema_goes_in_format_field():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"content": "{}"}})
+
+    schema = {"type": "object", "properties": {"a": {"type": "string"}}}
+    make_client(handler).chat_json("m", "s", "u", temperature=0.1, schema=schema)
+    assert seen["body"]["format"] == schema
+    assert seen["body"]["options"] == {"temperature": 0.1}
+
+
 def test_chat_json_connection_error_raises_unavailable():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused")

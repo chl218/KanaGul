@@ -14,7 +14,9 @@ LRC_BREAK_MERGE_S = 0.5
 
 DEFAULT_TIMELINE_START = "01:00:00"  # a Resolve timeline's default start
 TRANSLATE_BATCH = 20
-TRANSLATE_CONTEXT = 5
+STANZA_GAP_S = 2.0  # a vocal gap this long starts a new stanza
+STANZA_MAX = 12
+MAX_CPS = 20  # English reading speed limit, characters per second
 TRANSLATION_FAILED = "[translation failed]"
 
 DEFAULT_LLM = "qwen3.5:9b"

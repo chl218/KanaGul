@@ -12,7 +12,9 @@ class OllamaUnavailable(Exception):
 
 
 class ChatClient(Protocol):
-    def chat_json(self, model: str, system: str, user: str, temperature: float = 0.2) -> str: ...
+    def chat_json(
+        self, model: str, system: str, user: str, temperature: float = 0.2, schema: dict | None = None
+    ) -> str: ...
 
 
 class OllamaClient:
@@ -47,7 +49,10 @@ class OllamaClient:
         except (KeyError, TypeError, ValueError) as e:
             raise OllamaUnavailable("Ollama sent an unexpected model list") from e
 
-    def chat_json(self, model: str, system: str, user: str, temperature: float = 0.2) -> str:
+    def chat_json(
+        self, model: str, system: str, user: str, temperature: float = 0.2, schema: dict | None = None
+    ) -> str:
+        """Chat once and return the reply text. `schema` (a JSON schema) turns on structured output."""
         payload = {
             "model": model,
             "messages": [
@@ -56,7 +61,7 @@ class OllamaClient:
             ],
             "stream": False,
             "think": False,
-            "format": "json",
+            "format": schema if schema is not None else "json",
             "options": {"temperature": temperature},
         }
         data = self._request("POST", "/api/chat", json=payload)
