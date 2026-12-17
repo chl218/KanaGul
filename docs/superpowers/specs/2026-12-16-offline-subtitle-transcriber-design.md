@@ -249,6 +249,18 @@ These apply to every caption on every track, whether timed from Whisper, from al
   - **No gender that the lyric doesn't give.** Korean and Japanese lyrics rarely say he or she. Don't gender the love interest in English unless the lyric itself does, and prefer "you" or a neutral wording.
   - **Speech level (Korean banmal / jondaetmal, Japanese casual / polite):** when a song shifts between casual and polite speech, reflect it in tone. Use more direct, intimate English for casual lines and softer, more formal English for polite ones. Don't add words to explain the shift.
   - These rules sit under the existing style rule: faithful meaning, plain and concise. They don't permit poetic rewriting.
+- **Song lyrics: meaning, emotion and flow** (decided with the user, 2026-12-17; reconciled with the style rule above):
+  - **Faithful meaning includes the feeling.** Render what the line means and how it feels, in natural, idiomatic English. Avoid stiff translationese: awkward passives, calqued word order, unnatural metaphors. This is still not a free rewrite. The meaning of each line stays in its own caption, and nothing is added that the line doesn't say.
+  - **Keep the imagery.** Japanese and Korean lyrics carry feelings through nature, weather, seasons (kigo) and the senses. Keep the image ("the cherry blossoms are falling") rather than flattening it into the feeling it implies ("I'm sad").
+  - **Idioms and wordplay:** translate the underlying meaning, or use an English equivalent. For double meanings, follow the ambiguity rule above.
+  - **English hooks and loanwords stay as sung.** Lines already in English are kept unchanged. This was already the rule, so the subtitle matches what the viewer hears.
+  - **Don't force rhymes** that bend the meaning. kanagul makes viewing subtitles, not singable lyrics.
+- **Lyric formatting on the English track** (song mode):
+  - Capitalize the first word of each caption.
+  - Drop a final period, and keep `?`, `!` and `…`.
+  - **Sung-line marks:** `--lyric-marks none|notes|italic`, default `none` (my call, because Resolve styles the whole track). `notes` wraps each English caption in `♪ … ♪`. `italic` writes `<i>…</i>`, which Resolve's SRT import shows as italics. The README notes that this should be checked once in Resolve.
+- **Reading speed:** English captions above **20 characters per second** get a `READING_SPEED` flag in the report. Timing comes from the native track, so kanagul can't stretch a caption. The flag tells the editor where to check.
+- **Out of scope:** singable or dubbed lyrics (syllable count, rhyme scheme), and summarizing background music under dialogue (for example "♪ soft ballad playing ♪").
 
 ### Translation check (`--check`)
 - After translation, each source line goes to `gpt-oss:20b` with its English (in batches, with context). The model answers per line: does the meaning match, and if not, a short reason.
