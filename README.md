@@ -1,9 +1,8 @@
 # kanagul
 
 Offline Python CLI that makes SRT subtitle tracks (native, romanized, English) from songs
-and video audio, for import into DaVinci Resolve. Japanese and Korean work today; Chinese
-(Mandarin and Cantonese) is coming, and Chinese files fail with "Chinese support is not
-built yet".
+and video audio, for import into DaVinci Resolve. Japanese, Korean and Chinese
+(Mandarin and Cantonese) are supported.
 
 Everything runs on your machine: Whisper large-v3 and Demucs on the GPU, translation through
 a local Ollama. Only `kanagul setup` downloads anything.
@@ -39,7 +38,7 @@ kanagul "talk.mp4" --lang ja --no-translate
 ```
 
 Outputs go next to each input (or into `--out`): `<stem>.<lang>.srt`, `<stem>.<lang>-romaji.srt`
-(`-pinyin` / `-yale` for Chinese, coming) and `<stem>.<lang>-en.srt`, plus
+(`-pinyin` for Mandarin, `-yale` or `-jyutping` for Cantonese) and `<stem>.<lang>-en.srt`, plus
 `<stem>.kanagul-report.txt`, which lists every caption kanagul is unsure of. All three SRTs have
 the same number of captions and identical timestamps. Existing outputs are skipped unless you pass
 `--overwrite`. Run `kanagul --help` for every option. Exit codes: 0 ok, 1 a file failed, 2 usage
@@ -82,8 +81,11 @@ Notes:
 - `--realign`: the `.lrc` times are used as they are by default. Use `--realign` when they are
   off (lyrics timed for another version, or a rough hand-made `.lrc`). The line count stays the
   same; only the times change.
-- `--lang yue`: Cantonese (coming). Detection can label Cantonese speech as Mandarin, so ask for
-  Cantonese explicitly with `--lang yue`.
+- `--lang yue`: Cantonese. Detection can label Cantonese speech as Mandarin, and sung Cantonese
+  is often written in standard Chinese with no Cantonese-only characters, so ask for Cantonese
+  explicitly with `--lang yue`. Its roman track is Yale by default; `--cantonese-style jyutping`
+  gives Jyutping instead. Chinese text is always written Traditional (OpenCC `s2twp` for
+  Mandarin, `s2hk` for Cantonese), including text taken from an `.lrc`.
 - `--lang ja` / `ko` / `en` skips language detection, which is worth doing for mixed-language or
   very short audio.
 
@@ -109,8 +111,13 @@ cutlet) ships only as source and is compiled during install.
 
 ## Romanization libraries
 
-Chinese (pypinyin, pycantonese, OpenCC) is not built yet.
-
+- **Chinese:**
+  - `opencc` 1.4.x (official wheels for Windows and Python 3.13) converts to Traditional with
+    the `s2twp` and `s2hk` configurations.
+  - `pypinyin` gives Mandarin pinyin with tone marks, one syllable per character.
+  - `pycantonese` gives Cantonese Jyutping, which kanagul turns into Yale (macron for tone 1,
+    `h` for the low register). Its data ships inside the package, so it needs no download.
+  - Characters with no reading stay as they are and are flagged in the report.
 - **Japanese:** cutlet + fugashi + unidic-lite (modified Hepburn, with macrons added by kanagul).
 - **Korean:** an in-repo rule set (`src/kanagul/romanize/korean_rules.py`) applies the
   pronunciation changes (liaison, nasalization, palatalization, ㅎ aspiration and dropping,

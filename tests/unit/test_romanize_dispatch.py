@@ -1,18 +1,15 @@
-import pytest
-
-from kanagul.romanize import ChineseNotBuilt, normalize_native, romanize
+from kanagul.romanize import normalize_native, romanize
 
 
-def test_dispatch_en_and_chinese_not_built():
+def test_dispatch_en_and_chinese():
     assert romanize("hello", "en", "yale") == ("hello", [])
-    with pytest.raises(ChineseNotBuilt): romanize("我愛你", "zh", "yale")
-    with pytest.raises(ChineseNotBuilt): normalize_native("我爱你", "yue")
+    assert romanize("我愛你", "zh", "yale") == ("wǒ ài nǐ", [])
+    assert romanize("我愛你", "yue", "yale") == ("ngóh oi néih", [])
+    assert romanize("我愛你", "yue", "jyutping") == ("ngo5 oi3 nei5", [])
+    assert romanize("我𠮷", "yue", "jyutping")[1] == ["𠮷"]
+    assert normalize_native("我爱你", "yue") == "我愛你"
+    assert normalize_native("我爱你", "zh") == "我愛你"
     assert normalize_native("東京", "ja") == "東京"
-
-
-def test_chinese_not_built_message():
-    with pytest.raises(ChineseNotBuilt, match="^Chinese support is not built yet$"):
-        romanize("我愛你", "yue", "yale")
 
 
 def test_dispatch_ja_returns_romaji_and_no_unknowns():

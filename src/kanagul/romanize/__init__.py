@@ -4,11 +4,6 @@ from kanagul.models import Lang
 from kanagul.scripts import has_han, has_hangul, has_kana
 
 
-class ChineseNotBuilt(NotImplementedError):
-    def __init__(self) -> None:
-        super().__init__("Chinese support is not built yet")
-
-
 def _unknown_chars(romanized: str) -> list[str]:
     """Characters still in a non-Latin script, in first-seen order."""
     seen: dict[str, None] = {}
@@ -33,13 +28,22 @@ def romanize(text: str, lang: Lang, cantonese_style: str) -> tuple[str, list[str
 
             out = romanize_korean(text)
             return out, _unknown_chars(out)
-        case "zh" | "yue":
-            raise ChineseNotBuilt()
+        case "zh":
+            from kanagul.romanize.chinese import pinyin
+
+            return pinyin(text), []
+        case "yue":
+            from kanagul.romanize.chinese import cantonese
+
+            style = "jyutping" if cantonese_style == "jyutping" else "yale"
+            return cantonese(text, style)
     raise ValueError(f"unknown language: {lang!r}")
 
 
 def normalize_native(text: str, lang: Lang) -> str:
     """Native-track text as written to the SRT (Chinese becomes Traditional)."""
     if lang in ("zh", "yue"):
-        raise ChineseNotBuilt()
+        from kanagul.romanize.chinese import to_traditional
+
+        return to_traditional(text, lang)
     return text

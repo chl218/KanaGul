@@ -385,20 +385,30 @@ def test_phased_mode_order(tmp_path):
     assert (tmp_path / "a.kanagul-report.txt").exists() and (tmp_path / "b.ja-en.srt").exists()
 
 
-def test_chinese_file_fails_cleanly_until_built(tmp_path):
-    m1, m2 = media(tmp_path, "a.mp3"), media(tmp_path, "b.mp3")
-    (tmp_path / "a.lrc").write_text("[00:00.00]你好嗎\n[00:05.00]再見\n", encoding="utf-8")
-    r1, r2 = Rig().run([m1, m2])
-    assert r1.status == "failed" and r1.message == "Chinese support is not built yet"
-    assert r2.status == "ok"
-    assert not (tmp_path / "a.zh.srt").exists()
+def test_cantonese_lrc_traditional_and_yale(tmp_path):
+    m = media(tmp_path, "a.mp3")
+    (tmp_path / "a.lrc").write_text("[00:00.00]我爱你\n[00:05.00]佢哋喺度\n", encoding="utf-8")
+    [res] = Rig().run([m], no_translate=True)
+    assert res.status == "ok" and res.lang == "yue"
+    assert texts(tmp_path / "a.yue.srt")[0] == "我愛你"
+    assert texts(tmp_path / "a.yue-yale.srt")[0] == "ngóh oi néih"
 
 
-def test_chinese_detected_from_audio_fails_after_transcription(tmp_path):
+def test_mandarin_lrc_gives_zh_pinyin_tracks(tmp_path):
+    m = media(tmp_path, "a.mp3")
+    (tmp_path / "a.lrc").write_text("[00:00.00]我爱你\n[00:05.00]再见\n", encoding="utf-8")
+    [res] = Rig().run([m], no_translate=True)
+    assert res.status == "ok" and res.lang == "zh"
+    assert texts(tmp_path / "a.zh.srt")[0] == "我愛你"
+    assert texts(tmp_path / "a.zh-pinyin.srt")[0] == "wǒ ài nǐ"
+
+
+def test_chinese_detected_from_audio_is_processed(tmp_path):
     m = media(tmp_path)
     rig = Rig(transcriber=FakeTranscriber([], lang="zh"))
-    [res] = rig.run([m])
-    assert res.status == "failed" and res.message == "Chinese support is not built yet"
+    [res] = rig.run([m], no_translate=True)
+    assert res.status == "ok" and res.lang == "zh"
+    assert (tmp_path / "song.zh.srt").exists() and (tmp_path / "song.zh-pinyin.srt").exists()
 
 
 def test_no_translate_needs_no_ollama(tmp_path):

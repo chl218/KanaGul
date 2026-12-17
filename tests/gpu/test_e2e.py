@@ -25,6 +25,8 @@ pytestmark = [pytest.mark.e2e, pytest.mark.gpu, pytest.mark.ollama]
 SAMPLES = Path(__file__).resolve().parents[2] / "samples"
 FIRST_LOVE = "Utada.Hikaru.-.First.Love"
 BLUE = "BIGBANG.-.Blue"
+LI_XIANG_LAN = "Jacky.Cheung.-.Li.Xiang.Lan"
+BIE_WEN_WO = "Linda.Wong.-.Bie.Wen.Wo.Shi.Shui"
 _TIMING = re.compile(r"^\d\d:\d\d:\d\d,\d{3} --> \d\d:\d\d:\d\d,\d{3}$")
 
 
@@ -126,9 +128,9 @@ def _seconds(stamp: str) -> float:
     return int(h) * 3600 + int(m) * 60 + int(sec) + int(ms) / 1000
 
 
-def _tracks(folder: Path, stem: str, lang: str) -> dict[str, list[tuple[str, str]]]:
+def _tracks(folder: Path, stem: str, lang: str, roman: str = "romaji") -> dict[str, list[tuple[str, str]]]:
     tracks = {}
-    for suffix in (lang, f"{lang}-romaji", f"{lang}-en"):
+    for suffix in (lang, f"{lang}-{roman}", f"{lang}-en"):
         path = folder / f"{stem}.{suffix}.srt"
         assert path.is_file(), f"missing {path.name}"
         tracks[suffix] = _parse_srt(path)
@@ -158,7 +160,7 @@ def _note(name: str, tracks: dict, report: str) -> None:
     reasons = re.findall(r"^\d\d:\d\d:\d\d,\d{3}  \[[^\]]+\]  (.+)$", report, re.M)
     counted = {r: reasons.count(r) for r in sorted(set(reasons))}
     over = sum(
-        1 for k, v in tracks.items() if k.endswith(("-romaji", "-en")) for _, text in v if len(text.split("\n")) > 3
+        1 for k, v in tracks.items() if k != next(iter(tracks)) for _, text in v if len(text.split("\n")) > 3
     )
     print(f"[e2e] {name}: captions={len(next(iter(tracks.values())))} flags={_flag_count(report)} by_reason={counted} derived_over_3_lines={over}")
 
@@ -333,3 +335,32 @@ def test_e2e_offline(tmp_path, monkeypatch):
     assert cli.main([str(tmp_path / f"{FIRST_LOVE}.mp3"), "--quiet"]) == 0
     assert attempts, "the run never connected to Ollama?"
     _assert_matched(_tracks(tmp_path, FIRST_LOVE, "ja"))
+
+
+def _need_sample(stem: str, *exts: str) -> None:
+    for ext in exts:
+        if not (SAMPLES / f"{stem}{ext}").is_file():
+            pytest.skip(f"sample missing: {stem}{ext}")
+
+
+def _chinese_run(tmp_path: Path, stem: str, lang: str, roman: str, extra: list[str]):
+    _copy(tmp_path, stem, ".mp3", ".lrc", ".txt")  # the .txt carries the published romanization and English
+    assert cli.main([str(tmp_path / f"{stem}.mp3"), *extra, "--quiet"]) == 0
+    tracks = _tracks(tmp_path, stem, lang, roman)
+    _assert_matched(tracks)
+    report = _report(tmp_path, stem)
+    assert f"Language: {lang}" in report and "native=lrc" in report
+    print("[e2e]", stem[:6], re.search(r"^Sources: .*$", report, re.M).group(0))
+    _note(f"{lang}_{roman}", tracks, report)
+    return tracks
+
+
+def test_e2e_cantonese_lrc_with_published_lines(tmp_path):
+    _need_sample(LI_XIANG_LAN, ".mp3", ".lrc", ".txt")
+    # Sung Cantonese is often written in standard Chinese, so detection says zh: --lang yue forces it.
+    _chinese_run(tmp_path, LI_XIANG_LAN, "yue", "yale", ["--lang", "yue"])
+
+
+def test_e2e_mandarin_lrc_with_published_lines(tmp_path):
+    _need_sample(BIE_WEN_WO, ".mp3", ".lrc", ".txt")
+    _chinese_run(tmp_path, BIE_WEN_WO, "zh", "pinyin", [])

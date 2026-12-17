@@ -32,7 +32,7 @@ from kanagul.guard import apply_guard, lrc_silence_flags
 from kanagul.lrc import LrcLine, parse_lrc
 from kanagul.models import LANGS, Caption, Flag, FlagReason, Lang, TrackKind, track_suffixes
 from kanagul.ollama_client import ChatClient, OllamaUnavailable
-from kanagul.romanize import ChineseNotBuilt, normalize_native, romanize
+from kanagul.romanize import normalize_native, romanize
 from kanagul.scripts import detect_text_language
 from kanagul.segment import build_captions, native_limits, wrap_text
 from kanagul.sources import find_sibling_text, find_sidecars, read_lines, split_bilingual_txt, split_trilingual_txt
@@ -47,7 +47,6 @@ Status = Literal["ok", "skipped", "failed"]
 
 _SWITCH_TRIES = 3
 _SWITCH_DELAY_S = 2.0
-_CHINESE_MESSAGE = "Chinese support is not built yet"
 
 
 # ------------------------------------------------------------------ interfaces
@@ -500,8 +499,6 @@ def _stage_prepare(job: FileJob, rt: _Runtime) -> None:
     job.lang = opts.lang
     if job.lang is None and job.lyrics is not None:
         job.lang = detect_text_language("\n".join(job.lyrics))
-    if job.lang in ("zh", "yue"):
-        raise ChineseNotBuilt()
     for path in (en_path, roman_path):
         if path is not None and job.lyrics is None:
             _warn(job, rt, f"published file ignored: no lyrics to pair with ({path.name})")
@@ -588,8 +585,6 @@ def _stage_native(job: FileJob, rt: _Runtime) -> None:
         _lyric_captions(job, rt, job.lang)
     else:
         job.lang = _transcribed_captions(job, rt)
-    if job.lang in ("zh", "yue"):  # detected from the audio
-        raise ChineseNotBuilt()
     job.out_dir.mkdir(parents=True, exist_ok=True)
     write_srt(job.srt_path(TrackKind.NATIVE, rt.opts), job.native)
 
@@ -742,8 +737,6 @@ def _run_stages(job: FileJob, rt: _Runtime, stages: list[_Stage]) -> None:
         rt.ui.stage(job.media, name)
         try:
             fn(job, rt)
-        except ChineseNotBuilt:
-            _fail(job, rt, _CHINESE_MESSAGE)
         except Exception as e:
             _fail(job, rt, f"{name}: {e}")
 
