@@ -74,15 +74,14 @@ class Ui:
         return self._progress
 
     def _end_stage(self, media: Path) -> None:
+        """Finish a stage: print a one-line record above the bars and drop its task."""
         task_id = self._current.pop(media, None)
         if task_id is None or self._progress is None:
             return
         task = self._progress.tasks[self._progress.task_ids.index(task_id)]
-        if task.total is None:
-            self._progress.update(task_id, total=1, completed=1)
-        else:
-            self._progress.update(task_id, completed=task.total)
-        self._progress.stop_task(task_id)
+        line = f"  done: {task.fields['label']} ({format_elapsed(task.elapsed or 0.0)})"
+        self._progress.remove_task(task_id)
+        self._progress.console.print(line, markup=False, soft_wrap=True)
 
     def file_start(self, media: Path, index: int, total: int) -> None:
         self._totals[media] = total
@@ -93,12 +92,13 @@ class Ui:
     def stage(self, media: Path, name: str) -> None:
         if self.quiet:
             return
-        self._end_stage(media)
+        for other in list(self._current):  # stages run one at a time, also in phased mode
+            self._end_stage(other)
         label = _LABELS.get(name, name)
         if self._totals.get(media, 1) > 1:
             label = f"{media.name}: {label}"
         bars = self._bars()
-        self._current[media] = bars.add_task(label.replace("[", "\\["), total=None)
+        self._current[media] = bars.add_task(label.replace("[", "\\["), total=None, label=label)
 
     def progress(self, media: Path, done: float, total: float) -> None:
         task_id = self._current.get(media)

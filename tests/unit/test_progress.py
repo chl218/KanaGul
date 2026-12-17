@@ -76,3 +76,62 @@ def test_ui_satisfies_pipeline_protocol():
     ui = Ui(quiet=True)
     for name in ("file_start", "stage", "progress", "file_finish", "warn"):
         assert callable(getattr(ui, name))
+
+
+def test_live_tasks_stay_bounded_across_many_files():
+    ui = Ui(quiet=False)
+    seen = []
+    medias = [Path(f"f{i}.mp3") for i in range(12)]
+    for i, m in enumerate(medias, start=1):  # file by file
+        ui.file_start(m, i, len(medias))
+        for stage in ("prepare", "audio", "native", "english"):
+            ui.stage(m, stage)
+            seen.append(len(ui._progress.tasks))
+        ui.file_finish(_result(m.name))
+    ui.close()
+    assert max(seen) <= 1
+
+
+def test_live_tasks_stay_bounded_in_phased_order():
+    ui = Ui(quiet=False)
+    seen = []
+    medias = [Path(f"f{i}.mp3") for i in range(12)]
+    for i, m in enumerate(medias, start=1):  # phased: all first stages, then later stages
+        ui.file_start(m, i, len(medias))
+        for stage in ("prepare", "audio", "native", "roman"):
+            ui.stage(m, stage)
+            seen.append(len(ui._progress.tasks))
+    for m in medias:
+        ui.stage(m, "english")
+        seen.append(len(ui._progress.tasks))
+    for m in medias:
+        ui.file_finish(_result(m.name))
+    ui.close()
+    assert max(seen) <= 1
+
+
+def test_finished_stages_leave_a_done_line(capsys):
+    ui = Ui(quiet=False)
+    m = Path("a.mp3")
+    ui.file_start(m, 1, 1)
+    ui.stage(m, "audio")
+    ui.stage(m, "native")
+    ui.close()
+    err = capsys.readouterr().err
+    assert "done: extract audio" in err and "done: transcribe / align" in err
+
+
+def test_summary_survives_a_cp1252_stdout(monkeypatch):
+    import io
+    import sys
+
+    from kanagul import cli
+
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict", newline="")
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict"))
+    cli._make_streams_safe()
+    Ui(quiet=False).summary([_result("宇多田.mp3")], 1.0)
+    sys.stdout.flush()
+    assert b"mp3" in raw.getvalue()

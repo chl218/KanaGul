@@ -115,16 +115,51 @@ def test_check_model_must_be_installed(env, capsys):
     assert "ollama pull gpt-oss:20b" in capsys.readouterr().err
 
 
-def test_setup_subcommand_dispatch(monkeypatch, env, capsys):
+def test_setup_downloads_only_models_that_fail_verify(monkeypatch, env, capsys):
     downloaded, verified = [], []
     monkeypatch.setattr(model_store, "download", lambda name, progress=None: downloaded.append(name))
+    monkeypatch.setattr(model_store, "verify", lambda name: verified.append(name) or (["x"] if name == "htdemucs" else []))
+    assert cli.main(["setup"]) == 0
+    assert downloaded == ["htdemucs"]
+    assert sorted(verified) == sorted(model_store.MANIFESTS)  # each model hashed once
+
+
+def test_setup_on_a_good_store_downloads_nothing(monkeypatch, env):
+    verified = []
+    monkeypatch.setattr(model_store, "download", lambda name, progress=None: pytest.fail("no download"))
     monkeypatch.setattr(model_store, "verify", lambda name: verified.append(name) or [])
     assert cli.main(["setup"]) == 0
-    assert sorted(downloaded) == sorted(model_store.MANIFESTS)
-    downloaded.clear()
-    assert cli.main(["setup", "--verify"]) == 0
-    assert downloaded == []
     assert sorted(verified) == sorted(model_store.MANIFESTS)
+
+
+def test_setup_verify_never_downloads(monkeypatch, env):
+    monkeypatch.setattr(model_store, "download", lambda name, progress=None: pytest.fail("no download"))
+    monkeypatch.setattr(model_store, "verify", lambda name: ["x"])
+    assert cli.main(["setup", "--verify"]) == 2
+
+
+def test_setup_unexpected_errors_surface(monkeypatch, env):
+    monkeypatch.setattr(model_store, "verify", lambda name: ["x"])
+
+    def bug(name, progress=None):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(model_store, "download", bug)
+    with pytest.raises(RuntimeError):
+        cli.main(["setup"])
+
+
+def test_setup_network_errors_are_reported(monkeypatch, env, capsys):
+    import httpx
+
+    monkeypatch.setattr(model_store, "verify", lambda name: ["x"])
+
+    def offline(name, progress=None):
+        raise httpx.ConnectError("no network")
+
+    monkeypatch.setattr(model_store, "download", offline)
+    assert cli.main(["setup"]) == 2
+    assert "no network" in capsys.readouterr().err
 
 
 def test_setup_verify_reports_bad_files(monkeypatch, env, capsys):
@@ -135,6 +170,8 @@ def test_setup_verify_reports_bad_files(monkeypatch, env, capsys):
 
 
 def test_setup_download_failure_exit_2(monkeypatch, env, capsys):
+    monkeypatch.setattr(model_store, "verify", lambda name: ["x"])
+
     def boom(name, progress=None):
         raise model_store.ModelCorrupt(f"{name}: failed SHA-256 check")
 
@@ -144,6 +181,7 @@ def test_setup_download_failure_exit_2(monkeypatch, env, capsys):
 
 
 def test_setup_reports_missing_ollama_model(monkeypatch, env, capsys):
+    monkeypatch.setattr(model_store, "verify", lambda name: [])
     monkeypatch.setattr(model_store, "download", lambda name, progress=None: None)
     env["ollama"] = FakeOllama(models={"gpt-oss:20b": 1})
     assert cli.main(["setup"]) == 2
@@ -151,6 +189,7 @@ def test_setup_reports_missing_ollama_model(monkeypatch, env, capsys):
 
 
 def test_setup_missing_check_model_is_only_a_notice(monkeypatch, env, capsys):
+    monkeypatch.setattr(model_store, "verify", lambda name: [])
     monkeypatch.setattr(model_store, "download", lambda name, progress=None: None)
     env["ollama"] = FakeOllama(models={"qwen3.5:9b": 1})
     assert cli.main(["setup"]) == 0
@@ -158,6 +197,7 @@ def test_setup_missing_check_model_is_only_a_notice(monkeypatch, env, capsys):
 
 
 def test_setup_ffmpeg_missing_exit_2(monkeypatch, env, capsys):
+    monkeypatch.setattr(model_store, "verify", lambda name: [])
     monkeypatch.setattr(model_store, "download", lambda name, progress=None: None)
     monkeypatch.setattr(cli.shutil, "which", lambda name: None)
     assert cli.main(["setup"]) == 2
@@ -244,7 +284,27 @@ def test_ollama_client_uses_url_and_real_sleep(env):
     assert engines.sleep is time.sleep
 
 
-def test_engine_factories_tell_user_to_run_setup(monkeypatch):
+def test_engine_factory_remembers_a_missing_model_and_does_not_rehash(monkeypatch):
+    import kanagul.transcribe as transcribe
+
+    calls = []
+
+    def missing(*a, **k):
+        calls.append(1)
+        raise model_store.ModelMissing("Run 'kanagul setup' \u2014 whisper-large-v3 not found")
+
+    monkeypatch.setattr(transcribe, "Transcriber", missing)
+    failures = []
+    engines = cli._build_engines("http://localhost:11434", failures)
+    for _ in range(3):
+        with pytest.raises(model_store.ModelMissing) as e:
+            engines.transcriber_factory()
+    assert len(calls) == 1
+    assert str(e.value).count("kanagul setup") == 1  # no doubled hint
+    assert len(failures) == 1
+
+
+def test_engine_factory_hints_setup_for_corrupt_model(monkeypatch):
     import kanagul.transcribe as transcribe
 
     def corrupt(*a, **k):
@@ -254,6 +314,32 @@ def test_engine_factories_tell_user_to_run_setup(monkeypatch):
     engines = cli._build_engines("http://localhost:11434")
     with pytest.raises(model_store.ModelCorrupt, match="kanagul setup"):
         engines.transcriber_factory()
+
+
+def test_model_failure_during_run_exits_2(env, monkeypatch, capsys):
+    import kanagul.transcribe as transcribe
+
+    calls = []
+
+    def missing(*a, **k):
+        calls.append(1)
+        raise model_store.ModelMissing("Run 'kanagul setup' \u2014 whisper-large-v3 not found")
+
+    monkeypatch.setattr(transcribe, "Transcriber", missing)
+
+    def run_two_files(inputs, opts, engines, ui):
+        out = []
+        for m in inputs * 2:
+            try:
+                engines.transcriber_factory()
+            except model_store.ModelMissing as e:
+                out.append(FileResult(m, "failed", None, {}, 0, 0, f"native: {e}"))
+        return out
+
+    monkeypatch.setattr("kanagul.pipeline.run", run_two_files)
+    assert cli.main([str(env["media"])]) == 2
+    assert len(calls) == 1
+    assert "kanagul setup" in capsys.readouterr().err
 
 
 def test_presence_check_does_not_hash(monkeypatch, tmp_path):

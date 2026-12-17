@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+import httpx
+
 from kanagul import __version__, model_store
 from kanagul.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, DEFAULT_OLLAMA_URL, DEFAULT_WHISPER
 from kanagul.ollama_client import OllamaUnavailable
@@ -27,6 +29,7 @@ _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _WHISPER_MANIFEST_PREFIX = "whisper-"
 _WHISPER = "whisper-large-v3"
 _DEMUCS = "htdemucs"
+_SETUP_ERRORS = (model_store.ModelCorrupt, model_store.ModelMissing, ValueError, httpx.HTTPError, OSError)
 _LANGS = ["auto", "en", "ja", "ko", "zh", "yue"]
 
 
@@ -37,6 +40,14 @@ class UsageError(Exception):
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):  # argparse would sys.exit(2); main() returns 2 instead
         raise UsageError(message)
+
+
+def _make_streams_safe() -> None:
+    """Never crash on file names the console encoding cannot show (cp1252 vs 宇多田)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(errors="backslashreplace")
 
 
 def _eprint(message: str) -> None:
@@ -142,19 +153,34 @@ def _check_ollama(url: str, models: list[str]) -> str | None:
 # ------------------------------------------------------------------ engines
 
 
-def _hinted(factory):
-    """Wrap an engine constructor so a model failure says what to do about it."""
+def _hinted(factory, failures: list[Exception]):
+    """Wrap an engine constructor (which hashes the model once).
+
+    A missing or corrupt model is remembered: later files re-raise the same error
+    without hashing 3 GB again, and `failures` lets main() exit 2. The message
+    always tells the user to run `kanagul setup`.
+    """
+    remembered: list[Exception] = []
 
     def build():
+        if remembered:
+            raise remembered[0]
         try:
             return factory()
         except (model_store.ModelMissing, model_store.ModelCorrupt) as e:
-            raise type(e)(f"{e}. Repair the model files: {_SETUP_HINT}") from e
+            message = str(e)
+            if "kanagul setup" not in message:
+                message = f"{message}. Repair the model files: {_SETUP_HINT}"
+            error = type(e)(message)
+            remembered.append(error)
+            failures.append(error)
+            raise error from e
 
     return build
 
 
-def _build_engines(ollama_url: str):
+def _build_engines(ollama_url: str, failures: list[Exception] | None = None):
+    failures = [] if failures is None else failures
     from kanagul import audio
     from kanagul.pipeline import Engines
 
@@ -176,8 +202,8 @@ def _build_engines(ollama_url: str):
     from kanagul.ollama_client import OllamaClient
 
     return Engines(
-        transcriber_factory=_hinted(transcriber),
-        separator_factory=_hinted(separator),
+        transcriber_factory=_hinted(transcriber, failures),
+        separator_factory=_hinted(separator, failures),
         energy_factory=energy,
         ollama=OllamaClient(base_url=ollama_url),
         audio=audio,
@@ -255,8 +281,9 @@ def _run(argv: list[str]) -> int:
     )
     ui = Ui(quiet=args.quiet)
     started = time.monotonic()
+    model_failures: list[Exception] = []
     try:
-        results = pipeline.run(inputs, opts, _build_engines(args.ollama_url), ui)
+        results = pipeline.run(inputs, opts, _build_engines(args.ollama_url, model_failures), ui)
     except KeyboardInterrupt:
         ui.close()
         _eprint("interrupted")
@@ -264,6 +291,9 @@ def _run(argv: list[str]) -> int:
     finally:
         ui.close()
     ui.summary(results, time.monotonic() - started)
+    if model_failures:  # a missing or corrupt model is a setup problem, not a bad input
+        _eprint(f"error: {model_failures[0]}")
+        return EXIT_USAGE
     return EXIT_FAILED if any(r.status == "failed" for r in results) else EXIT_OK
 
 
@@ -296,18 +326,17 @@ def _setup(args: argparse.Namespace) -> int:
         os.environ["HF_HUB_OFFLINE"] = "1"
     for name in model_store.MANIFESTS:
         try:
-            if args.verify:
-                bad = model_store.verify(name)
-                if bad:
-                    _eprint(f"error: {name}: missing or failed SHA-256: {', '.join(bad)}; {_SETUP_HINT}")
-                    problems += 1
-                else:
-                    print(f"{name}: ok")
-            else:
+            bad = model_store.verify(name)  # hashes the model once
+            if bad and args.verify:
+                _eprint(f"error: {name}: missing or failed SHA-256: {', '.join(bad)}; {_SETUP_HINT}")
+                problems += 1
+            elif bad:
                 print(f"{name}: downloading (pinned revision, SHA-256 checked)...", flush=True)
                 model_store.download(name, _download_progress(name))
                 print(f"{name}: ok")
-        except Exception as e:
+            else:
+                print(f"{name}: ok")
+        except _SETUP_ERRORS as e:
             _eprint(f"error: {name}: {e}")
             problems += 1
 
@@ -335,6 +364,7 @@ def _setup(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    _make_streams_safe()
     try:
         if argv and argv[0] == "setup" and not Path("setup").exists():
             return _setup(_setup_parser().parse_args(argv[1:]))

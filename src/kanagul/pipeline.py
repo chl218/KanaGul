@@ -642,7 +642,7 @@ def _finish(job: FileJob, rt: _Runtime) -> FileResult:
 
 
 def _model_sizes(rt: _Runtime) -> dict[str, int]:
-    if rt.opts.no_translate:
+    if rt.opts.no_translate and not rt.opts.check:  # Ollama is not used at all
         return {}
     try:
         return rt.engines.ollama.list_models()

@@ -410,6 +410,15 @@ def test_no_translate_needs_no_ollama(tmp_path):
     assert (tmp_path / "song.ja-romaji.srt").exists()
 
 
+def test_no_translate_with_check_still_runs_phased_for_big_check_model(tmp_path):
+    events: list[str] = []
+    ollama = FakeOllama(events, sizes={"qwen3.5:9b": int(6.6e9), "gpt-oss:20b": int(13e9)})
+    rig = Rig(ollama=ollama, transcriber=FakeTranscriber(events))
+    [res] = rig.run([media(tmp_path)], no_translate=True, check=True)
+    assert res.status == "ok"
+    assert "unload:qwen3.5:9b" in events  # only the phased runner unloads before the check pass
+
+
 def test_no_romaji_skips_roman_track(tmp_path):
     [res] = Rig().run([media(tmp_path)], no_romaji=True)
     assert res.status == "ok" and TrackKind.ROMAN not in res.sources
