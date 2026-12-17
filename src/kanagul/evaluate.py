@@ -7,6 +7,7 @@ Reports carry numbers and timestamps only, never lyric text.
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import shutil
@@ -32,6 +33,10 @@ UNCOVERED_MIN_S = 1.0
 MIN_GAP_S = 0.084  # 2 frames at 24 fps
 JUDGE_MODEL = "gpt-oss:20b"
 JUDGE_BATCH = 5
+ALIGN_MIN_RATIO = 0.7  # romanization similarity for a fuzzy line alignment
+ALIGN_RELIABLE = 0.9  # share of .lrc lines that must align for a reference to count
+PLACEMENT_MIN = 0.8  # share of .lrc lines that must be placed for the translation to count
+CAPTION_LEAD_S = 0.1  # a caption may start this long before the unit it translates
 _EPS = 1e-6
 
 
@@ -195,15 +200,82 @@ def _normalize(text: str) -> str:
     return normalize_for_match(text)
 
 
-def transcription_accuracy(
+def transcription_cer(
     hypothesis: Sequence[str], reference: Sequence[str], convert: Callable[[str], str] | None = None
 ) -> float:
-    """1 - CER over the whole song: concatenated lines, normalized; `convert` is applied to the reference."""
+    """Raw, unclamped CER over the whole song: concatenated lines, normalized; `convert` is applied to the reference."""
     ref = _normalize("".join(convert(t) if convert else t for t in reference))
     hyp = _normalize("".join(hypothesis))
     if not ref:
-        return 1.0 if not hyp else 0.0
-    return max(0.0, 1.0 - levenshtein(hyp, ref) / len(ref))
+        return 0.0 if not hyp else 1.0
+    return levenshtein(hyp, ref) / len(ref)
+
+
+def transcription_accuracy(
+    hypothesis: Sequence[str], reference: Sequence[str], convert: Callable[[str], str] | None = None
+) -> float:
+    """max(0, 1 - CER)."""
+    return max(0.0, 1.0 - transcription_cer(hypothesis, reference, convert))
+
+
+@dataclass
+class TranscriptionResult:
+    cer: float  # raw, unclamped, against the asserted reference
+    aligned_fraction: float  # share of .lrc lines that made it into the reference
+    txt_only_accuracy: float  # the .txt as written (report only; it omits repeated choruses)
+    reference_kind: str  # "lrc" (the .lrc texts in order) or "aligned" (.txt lines aligned to a romanized .lrc)
+
+    @property
+    def accuracy(self) -> float:
+        return max(0.0, 1.0 - self.cer)
+
+    @property
+    def reliable(self) -> bool:
+        return self.aligned_fraction >= ALIGN_RELIABLE - _EPS
+
+
+def transcription_result(
+    hypothesis: Sequence[str],
+    reference: Sequence[str],
+    lrc_lines: int,
+    txt_native: Sequence[str],
+    kind: str,
+    convert: Callable[[str], str] | None = None,
+) -> TranscriptionResult:
+    fraction = 1.0 if kind == "lrc" else (min(1.0, len(reference) / lrc_lines) if lrc_lines else 0.0)
+    return TranscriptionResult(
+        transcription_cer(hypothesis, reference, convert), fraction,
+        transcription_accuracy(hypothesis, txt_native, convert), kind,
+    )  # fmt: skip
+
+
+def align_lines(lrc_texts: Sequence[str], pub_keys: Sequence[str]) -> list[tuple[int, ...] | None]:
+    """Place each .lrc line on published lines, monotonically where possible.
+
+    First the Task 5c matcher (exact, fragment, join). Each line it leaves unplaced then takes the published
+    line with the best difflib ratio of at least 0.7, preferring the next unused index (the one after the
+    previous placement) when it is nearly as good; reuse is allowed, for repeated choruses.
+    """
+    from kanagul.pairing import pair_by_native
+
+    spans = list(pair_by_native(list(lrc_texts), list(pub_keys)).spans)
+    keys = [_normalize(t) for t in lrc_texts]
+    pk = [_normalize(k) for k in pub_keys]
+    cursor = 0
+    for i, sp in enumerate(spans):
+        if sp is not None:
+            cursor = sp[-1] + 1
+            continue
+        if not keys[i] or not pk:
+            continue
+        ratios = [difflib.SequenceMatcher(None, keys[i], p).ratio() for p in pk]
+        best = max(range(len(pk)), key=ratios.__getitem__)
+        if ratios[best] < ALIGN_MIN_RATIO:
+            continue
+        pick = cursor if cursor < len(pk) and ratios[cursor] >= max(ALIGN_MIN_RATIO, ratios[best] - 0.05) else best
+        spans[i] = (pick,)
+        cursor = pick + 1
+    return spans
 
 
 def _syllables(lines: Sequence[str]) -> list[str]:
@@ -275,7 +347,7 @@ class Verdict:
     natural: bool
 
 
-BAD = Verdict(False, True, False, False, False)  # a failed, missing or unjudgeable line
+BAD = Verdict(False, True, False, False, False)  # a failed caption
 
 
 @dataclass
@@ -287,7 +359,8 @@ class TranslationResult:
     imagery_lines: int
     imagery_kept: int
     failed_units: int  # units whose output holds a [translation failed] caption
-    missing_units: int  # units with no overlapping caption
+    missing_units: int  # units with no caption starting in them
+    unjudged: int = 0  # judge never gave a usable answer: left out of every denominator
     literal_f1: float | None = None  # report only
 
     @property
@@ -323,32 +396,45 @@ def word_f1(ours: str, reference: str) -> float:
     return 2 * p * r / (p + r)
 
 
+def assign_captions(units: Sequence[EnglishUnit], captions: Sequence[Caption]) -> list[list[Caption]]:
+    """Captions per unit. A caption counts for a unit only when its start lies in [unit.start - 0.1, unit.end);
+    a caption that fits two units goes to the later one, so no caption is joined into two."""
+    out: list[list[Caption]] = [[] for _ in units]
+    for c in captions:
+        owners = [i for i, u in enumerate(units) if u.start - CAPTION_LEAD_S - _EPS <= c.start < u.end - _EPS]
+        if owners:
+            out[max(owners, key=lambda i: units[i].start)].append(c)
+    return out
+
+
 def translation_accuracy(
     units: Sequence[EnglishUnit],
     captions: Sequence[Caption],
-    judge: Callable[[list[tuple[str, str, str]]], list[Verdict]],
+    judge: Callable[[list[tuple[str, str, str]]], list[Verdict | None]],
 ) -> TranslationResult:
-    """Judge each reference English line against the output captions overlapping its sung span.
+    """Judge each reference English line against the captions that start in its sung span.
 
     The judge gets (output, reference, source) triples. A unit whose output contains a placeholder, or that
-    no caption overlaps, is all-bad (not same emotion, distorted, not natural) without asking the judge, and
-    is left out of the imagery denominator (its imagery is unknown).
+    has no caption, is all-bad without asking the judge (imagery excluded: unknown). A unit the judge could not
+    answer (None) is dropped from every denominator and counted in `unjudged`.
     """
+    owned = assign_captions(units, captions)
     pending: list[tuple[str, str, str]] = []
     failed = missing = 0
-    for u in units:
-        overlap = [c for c in captions if c.start < u.end - _EPS and c.end > u.start + _EPS]
-        if not overlap:
+    for u, caps in zip(units, owned):
+        if not caps:
             missing += 1
-        elif any(TRANSLATION_FAILED in c.text for c in overlap):
+        elif any(TRANSLATION_FAILED in c.text for c in caps):
             failed += 1
         else:
-            pending.append((" ".join(c.text.replace("\n", " ") for c in overlap), u.reference, u.source))
-    verdicts = judge(pending) if pending else []
-    f1s = [word_f1(ours, ref) for ours, ref, _ in pending]
+            pending.append((" ".join(c.text.replace("\n", " ") for c in caps), u.reference, u.source))
+    raw = judge(pending) if pending else []
+    verdicts = [v for v in raw if v is not None]
+    f1s = [word_f1(ours, ref) for (ours, ref, _), v in zip(pending, raw) if v is not None]
     img = [v for v in verdicts if v.has_imagery]
+    unjudged = len(raw) - len(verdicts)
     return TranslationResult(
-        total=len(units),
+        total=len(units) - unjudged,
         same_emotion=sum(v.same_emotion for v in verdicts),
         distortions=sum(v.distortion for v in verdicts) + failed + missing,
         natural=sum(v.natural for v in verdicts),
@@ -356,6 +442,7 @@ def translation_accuracy(
         imagery_kept=sum(v.imagery_kept for v in img),
         failed_units=failed,
         missing_units=missing,
+        unjudged=unjudged,
         literal_f1=statistics.fmean(f1s) if f1s else None,
     )
 
@@ -377,6 +464,7 @@ def translation_targets_met(t: TranslationResult, readable: float) -> bool:
         t.same_emotion_pct >= SAME_EMOTION_TARGET
         and t.distortions == 0
         and (imagery is None or imagery >= IMAGERY_TARGET)
+        and t.unjudged == 0
         and t.natural == t.total
         and readable >= 1.0 - _EPS
     )
@@ -417,30 +505,37 @@ class JudgeStats:
     invalid_replies: int = 0
     server_retries: int = 0
     judged: int = 0
+    unjudged: int = 0
 
 
 _FIELDS = ("same_emotion", "distortion", "has_imagery", "imagery_kept", "natural")
 
 
-def _parse_judge(reply: str, count: int) -> list[Verdict] | None:
-    """Lenient by n: extra entries are ignored, but every n in 1..count must be fully answered."""
+def _as_bool(value) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().casefold() in ("true", "false"):
+        return value.strip().casefold() == "true"
+    return None
+
+
+def _parse_judge(reply: str, count: int) -> dict[int, Verdict]:
+    """Verdicts by n for the items in 1..count the reply answered fully; anything else is left out.
+    "true"/"false" strings are accepted, extra entries are ignored."""
     try:
         data = json.loads(reply)
     except ValueError:
-        return None
+        return {}
     if not isinstance(data, dict) or not isinstance(data.get("results"), list):
-        return None
+        return {}
     found: dict[int, Verdict] = {}
     for item in data["results"]:
-        if (
-            isinstance(item, dict)
-            and type(item.get("n")) is int
-            and all(type(item.get(f)) is bool for f in _FIELDS)
-        ):
-            found.setdefault(item["n"], Verdict(*(item[f] for f in _FIELDS)))
-    if any(n not in found for n in range(1, count + 1)):
-        return None
-    return [found[n] for n in range(1, count + 1)]
+        if not isinstance(item, dict) or type(item.get("n")) is not int or not 1 <= item["n"] <= count:
+            continue
+        flags = [_as_bool(item.get(f)) for f in _FIELDS]
+        if all(f is not None for f in flags):
+            found.setdefault(item["n"], Verdict(*flags))
+    return found
 
 
 def judge_with_ollama(
@@ -449,34 +544,45 @@ def judge_with_ollama(
     items: Sequence[tuple[str, str, str]],
     sleep: Callable[[float], None] = time.sleep,
     stats: JudgeStats | None = None,
-) -> list[Verdict]:
-    """Verdicts for (output, reference, source) triples. Retries Ollama errors (a model load can fail
-    right after another unloads); an unparseable reply is retried twice, then counts as all-bad."""
+) -> list[Verdict | None]:
+    """Verdicts for (output, reference, source) triples, None for an item that stays unparseable.
+
+    Temperature 0.0, batches of up to 5. Ollama errors are retried (a model load can fail right after another
+    unloads). Items a reply did not answer are re-asked in smaller batches (halves, down to one item), never
+    by resending the same request; a single item gets one more try.
+    """
     from kanagul.ollama_client import OllamaUnavailable
 
     stats = stats if stats is not None else JudgeStats()
-    out: list[Verdict] = []
-    for start in range(0, len(items), JUDGE_BATCH):
-        chunk = items[start : start + JUDGE_BATCH]
+
+    def ask(chunk: Sequence[tuple[str, str, str]]) -> dict[int, Verdict]:
         user = judge_user_prompt(chunk)
-        verdict = None
-        for _ in range(3):
-            reply = ""
-            for attempt in range(4):
-                try:
-                    reply = client.chat_json(model, JUDGE_SYSTEM, user, temperature=0.0)
-                    break
-                except OllamaUnavailable:
-                    if attempt == 3:
-                        raise
-                    stats.server_retries += 1
-                    sleep(15)
-            verdict = _parse_judge(reply, len(chunk))
-            if verdict is not None:
+        for attempt in range(4):
+            try:
+                reply = client.chat_json(model, JUDGE_SYSTEM, user, temperature=0.0)
                 break
-            stats.invalid_replies += 1
-        out += verdict if verdict is not None else [BAD] * len(chunk)
-        stats.judged += len(chunk)
+            except OllamaUnavailable:
+                if attempt == 3:
+                    raise
+                stats.server_retries += 1
+                sleep(15)
+        return _parse_judge(reply, len(chunk))
+
+    def judge_chunk(chunk: Sequence[tuple[str, str, str]], single_tries: int = 2) -> list[Verdict | None]:
+        got = ask(chunk)
+        if len(got) == len(chunk):
+            return [got[n] for n in range(1, len(chunk) + 1)]
+        stats.invalid_replies += 1
+        if len(chunk) == 1:
+            return judge_chunk(chunk, single_tries - 1) if single_tries > 1 else [None]
+        mid = (len(chunk) + 1) // 2
+        return judge_chunk(chunk[:mid]) + judge_chunk(chunk[mid:])
+
+    out: list[Verdict | None] = []
+    for start in range(0, len(items), JUDGE_BATCH):
+        out += judge_chunk(items[start : start + JUDGE_BATCH])
+    stats.judged += len(items)
+    stats.unjudged += sum(v is None for v in out)
     return out
 
 
@@ -517,10 +623,10 @@ class SongResult:
     return_code: int
     onset: OnsetResult
     coverage: CoverageResult
-    transcription: float
-    expanded_transcription: float | None
+    transcription: TranscriptionResult
     translation: TranslationResult
     readable: float
+    lrc_lines: int
     unplaced_lrc: int
     failed_captions: int
     retried: int
@@ -529,18 +635,49 @@ class SongResult:
     roman: float | None
     notes: list[str] = field(default_factory=list)
 
+    @property
+    def placed_fraction(self) -> float:
+        return 1.0 - self.unplaced_lrc / self.lrc_lines if self.lrc_lines else 0.0
+
 
 def _pct(x: float | None) -> str:
     return "n/a" if x is None else f"{x * 100:.1f} %"
 
 
+def failures(r: SongResult) -> list[str]:
+    """Why a song misses the targets, as short messages (empty when it meets them)."""
+    out = []
+    t, tr = r.transcription, r.translation
+    for name, value in (("onset", r.onset.pct), ("coverage", r.coverage.pct)):
+        if value < ACCURACY_TARGET - _EPS:
+            out.append(f"{name} {value * 100:.1f} % < {ACCURACY_TARGET * 100:.0f} %")
+    if not t.reliable:
+        out.append(f"transcription reference unreliable: only {t.aligned_fraction * 100:.0f} % of .lrc lines aligned")
+    elif t.accuracy < ACCURACY_TARGET - _EPS:
+        out.append(f"transcription {t.accuracy * 100:.1f} % < {ACCURACY_TARGET * 100:.0f} % (CER {t.cer:.3f})")
+    if r.placed_fraction < PLACEMENT_MIN - _EPS:
+        out.append(f"placement unreliable: only {r.placed_fraction * 100:.0f} % of .lrc lines placed")
+    if tr.unjudged:
+        out.append(f"{tr.unjudged} translation lines unjudged (judge replies unparseable)")
+    if tr.same_emotion_pct < SAME_EMOTION_TARGET - _EPS:
+        out.append(f"same emotion {tr.same_emotion_pct * 100:.1f} % < 95 %")
+    if tr.distortions:
+        out.append(f"{tr.distortions} distorted lines (target 0)")
+    if tr.imagery_pct is not None and tr.imagery_pct < IMAGERY_TARGET - _EPS:
+        out.append(f"imagery kept {tr.imagery_pct * 100:.1f} % < 85 %")
+    if tr.natural != tr.total:
+        out.append(f"natural {tr.natural_pct * 100:.1f} % < 100 %")
+    if r.readable < 1.0 - _EPS:
+        out.append(f"readable {r.readable * 100:.1f} % < 100 % at 20 cps")
+    return out
+
+
 def meets_target(r: SongResult) -> bool:
-    core = all(x >= ACCURACY_TARGET for x in (r.onset.pct, r.coverage.pct, r.transcription))
-    return core and translation_targets_met(r.translation, r.readable)
+    return not failures(r)
 
 
 def format_result(r: SongResult) -> str:
-    o, c, t, tr = r.onset, r.coverage, r.timing, r.translation
+    o, c, t, tr, tx = r.onset, r.coverage, r.timing, r.translation, r.transcription
     med = "n/a" if o.median_error is None else fmt_signed(o.median_error)
     linger = "n/a" if t.median_linger is None else fmt_signed(t.median_linger)
     lo, hi = F1_BAND
@@ -551,9 +688,11 @@ def format_result(r: SongResult) -> str:
         f"    too early {len(o.too_early)}: " + (", ".join(fmt_stamp(*x) for x in o.too_early) or "none"),
         f"  coverage {_pct(c.pct)} ({c.covered_s:.1f}/{c.total_s:.1f} s)",
         f"    uncovered >= 1.0 s ({len(c.uncovered)}): {_ranges(c.uncovered)}",
-        f"  transcription {_pct(r.transcription)}"
-        + ("" if r.expanded_transcription is None else f" (repeat-expanded reference {_pct(r.expanded_transcription)})"),
-        f"  translation over {tr.total} placed lines (reference lines not placed {r.unplaced_lrc}):",
+        f"  transcription {_pct(tx.accuracy) if tx.reliable else 'unreliable'} "
+        f"(CER {tx.cer:.3f} raw, reference = {tx.reference_kind}, {tx.aligned_fraction * 100:.0f} % of .lrc lines aligned; "
+        f".txt-only {_pct(tx.txt_only_accuracy)} report only)",
+        f"  translation over {tr.total} judged lines; .lrc lines placed {_pct(r.placed_fraction)} "
+        f"({r.unplaced_lrc} of {r.lrc_lines} not placed); unjudged {tr.unjudged}:",
         f"    same emotion {_pct(tr.same_emotion_pct)} (target {_pct(SAME_EMOTION_TARGET)}), "
         f"zero distortion {_pct(tr.clean_pct)} ({tr.distortions} distorted, target 100 %), "
         f"imagery kept {_pct(tr.imagery_pct)} of {tr.imagery_lines} lines (target {_pct(IMAGERY_TARGET)}), "
@@ -599,6 +738,7 @@ class References:
     english: list[str]
     roman: list[str] | None
     place_keys: list[str]  # published native lines in the same script as `texts`
+    romanized_lrc: bool = False  # the .lrc is romanized, so the reference must be aligned from the .txt
 
 
 def load_references(samples: Path, stem: str, lang: str) -> References | None:
@@ -628,7 +768,8 @@ def load_references(samples: Path, stem: str, lang: str) -> References | None:
 
         texts = [to_traditional(t, lang) for t in texts]
         keys = [to_traditional(t, lang) for t in keys]
-    return References([ln.start for ln in lines], texts, native, english, tri.roman if tri else None, keys)
+    romanized = lang != "en" and all(is_latin_only(t) for t in [ln.text for ln in lines])
+    return References([ln.start for ln in lines], texts, native, english, tri.roman if tri else None, keys, romanized)
 
 
 def _read_srt(path: Path) -> list[Caption]:
@@ -637,10 +778,13 @@ def _read_srt(path: Path) -> list[Caption]:
     return parse_srt(path.read_text(encoding="utf-8")) if path.is_file() else []
 
 
-def run_song(spec: SongSpec, samples: Path, work: Path, client, judge_model: str = JUDGE_MODEL) -> SongResult | None:
-    """Run kanagul on the mp3 alone (no sidecars), then score it. None if the mp3 or references are missing."""
+def run_song(
+    spec: SongSpec, samples: Path, work: Path, client, judge_model: str = JUDGE_MODEL, keep: bool = False
+) -> SongResult | None:
+    """Run kanagul on the mp3 alone (no sidecars), then score it. None if the mp3 or references are missing.
+
+    The SRTs and report are deleted after scoring unless `keep`."""
     from kanagul import cli
-    from kanagul.pairing import pair_by_native
 
     mp3 = samples / f"{spec.stem}.mp3"
     refs = load_references(samples, spec.stem, spec.lang)
@@ -655,12 +799,15 @@ def run_song(spec: SongSpec, samples: Path, work: Path, client, judge_model: str
     args = [str(inp / mp3.name), "--music", "--out", str(out), "--timeline-start", "0", "--quiet", *spec.extra_args]
     code = cli.main(args)
     seconds = time.monotonic() - started
-
-    native = _read_srt(out / f"{spec.stem}.{spec.lang}.srt")
-    roman = _read_srt(out / f"{spec.stem}.{spec.roman_suffix}.srt")
-    english = _read_srt(out / f"{spec.stem}.{spec.lang}-en.srt")
-    report = out / f"{spec.stem}.kanagul-report.txt"
-    retried = len(re.findall(r"translation retried", report.read_text(encoding="utf-8"))) if report.is_file() else 0
+    try:
+        native = _read_srt(out / f"{spec.stem}.{spec.lang}.srt")
+        roman = _read_srt(out / f"{spec.stem}.{spec.roman_suffix}.srt")
+        english = _read_srt(out / f"{spec.stem}.{spec.lang}-en.srt")
+        report = out / f"{spec.stem}.kanagul-report.txt"
+        retried = len(re.findall(r"translation retried", report.read_text(encoding="utf-8"))) if report.is_file() else 0
+    finally:
+        if not keep:
+            shutil.rmtree(folder, ignore_errors=True)
 
     ref_spans = sung_spans(refs.starts)
     onset = onset_accuracy(refs.starts, [c.start for c in native])
@@ -673,11 +820,13 @@ def run_song(spec: SongSpec, samples: Path, work: Path, client, judge_model: str
             return to_traditional(t, _l)
 
     hyp = [c.text for c in native]
-    transcription = transcription_accuracy(hyp, refs.native, convert)
-    pairing = pair_by_native(refs.texts, refs.place_keys)
-    expanded = expand_reference(pairing.spans, refs.native)
-    expanded_acc = transcription_accuracy(hyp, expanded, convert) if pairing.matched else None
-    units, unplaced = english_units(pairing.spans, ref_spans, refs.english, refs.native)
+    spans = align_lines(refs.texts, refs.place_keys)
+    if refs.romanized_lrc:
+        reference, kind = expand_reference(spans, refs.native), "aligned"
+    else:
+        reference, kind = refs.texts, "lrc"
+    transcription = transcription_result(hyp, reference, len(refs.texts), refs.native, kind, convert)
+    units, unplaced = english_units(spans, ref_spans, refs.english, refs.native)
     stats = JudgeStats()
     try:
         translation = translation_accuracy(
@@ -686,8 +835,10 @@ def run_song(spec: SongSpec, samples: Path, work: Path, client, judge_model: str
     finally:
         client.unload(judge_model)
     roman_acc = roman_accuracy([c.text for c in roman], refs.roman) if refs.roman else None
-    return SongResult(
-        spec.stem, spec.lang, len(native), seconds, code, onset, coverage, transcription, expanded_acc,
-        translation, readable_pct(english), unplaced, count_failed(english), retried, stats,
+    result = SongResult(
+        spec.stem, spec.lang, len(native), seconds, code, onset, coverage, transcription, translation,
+        readable_pct(english), len(refs.texts), unplaced, count_failed(english), retried, stats,
         timing_rules(native, ref_spans), roman_acc,
     )  # fmt: skip
+    result.notes = [m for m in failures(result) if "unreliable" in m or "unjudged" in m]
+    return result

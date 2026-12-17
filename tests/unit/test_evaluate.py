@@ -1,6 +1,7 @@
 """The accuracy metrics, on invented data."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -106,6 +107,23 @@ def test_transcription_accuracy():
     assert ev.transcription_accuracy(["ab", "cd"], ["abc", "d"]) == 1.0  # compared concatenated
 
 
+def test_raw_cer_is_not_clamped_and_accuracy_is():
+    assert ev.transcription_cer(["zzzzzzzz"], ["ab"]) == 4.0
+    assert ev.transcription_accuracy(["zzzzzzzz"], ["ab"]) == 0.0
+    assert ev.transcription_cer([], []) == 0.0 and ev.transcription_cer(["a"], []) == 1.0
+
+
+def test_transcription_result_lrc_and_aligned_reference():
+    hyp = ["abc", "abc", "def"]
+    lrc = ev.transcription_result(hyp, ["abc", "abc", "def"], 3, ["abc", "def"], "lrc")
+    assert lrc.cer == 0.0 and lrc.accuracy == 1.0 and lrc.reliable
+    assert lrc.txt_only_accuracy == pytest.approx(1 - 3 / 6)  # the .txt omits the repeat
+    aligned = ev.transcription_result(hyp, ["abc", "def"], 10, ["abc", "def"], "aligned")
+    assert aligned.aligned_fraction == pytest.approx(0.2) and not aligned.reliable
+    ok = ev.transcription_result(hyp, ["abc", "abc", "def"], 3, ["abc", "def"], "aligned")
+    assert ok.reliable
+
+
 def test_transcription_accuracy_converts_the_reference_to_traditional():
     table = {"爱": "愛"}
 
@@ -114,6 +132,18 @@ def test_transcription_accuracy_converts_the_reference_to_traditional():
 
     assert ev.transcription_accuracy(["愛你"], ["爱你"], convert=conv) == 1.0
     assert ev.transcription_accuracy(["愛你"], ["爱你"]) == pytest.approx(0.5)
+
+
+def test_align_lines_exact_fuzzy_monotone_and_reuse():
+    pub = ["annyeong haseyo", "saranghae yo", "gidarilge", "annyeong haseyo"]
+    lrc = ["annyeong haseyo", "saranghae yo", "gidarilgeh", "saranghae", "zzzzzzzzzz", "annyeong haseyoo", "annyeong haseyo"]
+    spans = ev.align_lines(lrc, pub)
+    assert spans[0] == (0,) and spans[1] == (1,)
+    assert spans[2] == (2,)  # fuzzy: ratio >= 0.7
+    assert spans[4] is None  # nothing similar
+    assert spans[5] is not None and spans[6] is not None  # repeated lines reuse published lines
+    # prefers the next unused index among near-equal candidates
+    assert ev.align_lines(["abcdefgh1", "abcdefgh2"], ["abcdefgh", "abcdefgh"]) == [(0,), (1,)]
 
 
 def test_roman_accuracy_is_syllable_based_and_ignores_tone_marks():
@@ -186,6 +216,28 @@ def test_translation_accuracy_with_a_fake_judge():
     assert ev.translation_accuracy([], caps, judge).same_emotion_pct == 1.0
 
 
+def test_unjudged_items_leave_every_denominator():
+    units = [ev.EnglishUnit(0, 4, "r1", "s1"), ev.EnglishUnit(4, 8, "r2", "s2"), ev.EnglishUnit(8, 12, "r3", "s3")]
+    caps = [Caption(0, 4, "ok a"), Caption(4, 8, "ok b"), Caption(8, 12, "ok c")]
+    r = ev.translation_accuracy(units, caps, lambda items: [_fake_judge(items)[0], None, _fake_judge(items)[2]])
+    assert (r.total, r.unjudged, r.same_emotion, r.natural) == (2, 1, 2, 2)
+    assert r.same_emotion_pct == 1.0 and r.literal_f1 is not None
+
+
+def test_a_caption_counts_for_one_unit_only_when_it_starts_in_it():
+    units = [ev.EnglishUnit(0.0, 4.0, "r1", "s"), ev.EnglishUnit(4.0, 8.0, "r2", "s")]
+    caps = [
+        Caption(0.0, 7.0, "long"),         # lingers into unit 2 but starts in unit 1
+        Caption(3.95, 8.0, "early"),       # 0.05 s before unit 2: owned by unit 2, not both
+        Caption(3.8, 5.0, "too early"),    # 0.2 s before unit 2: belongs to unit 1
+    ]
+    owned = ev.assign_captions(units, caps)
+    assert [[c.text for c in o] for o in owned] == [["long", "too early"], ["early"]]
+    # a lingering caption alone does not give the next unit a caption
+    r = ev.translation_accuracy(units, [Caption(0.0, 7.0, "ok long")], _fake_judge)
+    assert r.missing_units == 1 and r.total == 2
+
+
 def test_literal_f1_is_report_only_and_token_based():
     assert ev.word_f1("The rain, falls", "the rain falls") == 1.0
     assert ev.word_f1("rain", "sun") == 0.0
@@ -254,20 +306,35 @@ def test_ollama_judge_parses_batches_and_retries_on_500():
     assert stats.invalid_replies == 0 and stats.server_retries == 1
 
 
-def test_ollama_judge_lenient_by_n_and_counts_invalid_replies():
-    one = json.dumps({"results": [{"n": 1, "same_emotion": True, "distortion": False, "has_imagery": False,
-                                   "imagery_kept": False, "natural": True}]})  # fmt: skip
-    client = _Client([one, _reply(True, False)])  # a missing n is invalid -> retried
-    stats = ev.JudgeStats()
-    out = ev.judge_with_ollama(client, "m", T, sleep=lambda s: None, stats=stats)
-    assert [v.same_emotion for v in out] == [True, False] and stats.invalid_replies == 1
+def _entry(n, **kw):
+    base = {"n": n, "same_emotion": True, "distortion": False, "has_imagery": False, "imagery_kept": False,
+            "natural": True}  # fmt: skip
+    base.update(kw)
+    return base
 
 
-def test_ollama_judge_bad_reply_is_all_bad_after_three_tries():
-    client = _Client(["not json", _reply(True), "{}"])
+def test_ollama_judge_accepts_string_booleans_and_ignores_extra_entries():
+    reply = json.dumps({"results": [_entry(1, same_emotion="true", distortion="False"), _entry(7)]})
+    out = ev.judge_with_ollama(_Client([reply]), "m", T[:1], sleep=lambda s: None)
+    assert out == [V(True, False, False, False, True)]
+    assert ev._parse_judge(json.dumps({"results": [_entry(1, natural="maybe")]}), 1) == {}
+
+
+def test_ollama_judge_retries_unanswered_items_in_smaller_batches():
+    partial = json.dumps({"results": [_entry(1)]})  # n=2 is missing
+    client = _Client([partial, _reply(True), _reply(False)])  # then each item alone
     stats = ev.JudgeStats()
     out = ev.judge_with_ollama(client, "m", T, sleep=lambda s: None, stats=stats)
-    assert out == [V(False, True, False, False, False)] * 2 and client.calls == 3 and stats.invalid_replies == 3
+    assert [v.same_emotion for v in out] == [True, False]
+    assert client.calls == 3 and stats.invalid_replies == 1 and stats.unjudged == 0
+
+
+def test_ollama_judge_item_that_stays_unparseable_is_unjudged_not_bad():
+    client = _Client(["junk", "junk", "{}", _reply(True)])  # batch, item 1 twice, item 2 alone
+    stats = ev.JudgeStats()
+    out = ev.judge_with_ollama(client, "m", T, sleep=lambda s: None, stats=stats)
+    assert out[0] is None and out[1].same_emotion is True
+    assert stats.unjudged == 1 and stats.invalid_replies == 3
 
 
 def test_ollama_judge_gives_up_after_four_server_errors():
@@ -306,9 +373,9 @@ def _result(**kw):
     base = dict(
         stem="x", lang="ja", captions=1, seconds=12.0, return_code=0,
         onset=ev.onset_accuracy([1.0], [1.0]), coverage=ev.vocal_coverage([(0.0, 2.0)], [Caption(0, 2, "t")]),
-        transcription=0.99, expanded_transcription=None,
+        transcription=ev.TranscriptionResult(cer=0.01, aligned_fraction=1.0, txt_only_accuracy=0.5, reference_kind="lrc"),
         translation=ev.translation_accuracy([ev.EnglishUnit(0, 2, "r", "s")], [Caption(0, 2, "ok")], _fake_judge),
-        readable=1.0, unplaced_lrc=0, failed_captions=0, retried=0, judge=ev.JudgeStats(),
+        readable=1.0, lrc_lines=10, unplaced_lrc=1, failed_captions=0, retried=0, judge=ev.JudgeStats(),
         timing=ev.timing_rules([Caption(0, 2, "t")], [(0.0, 2.0)]), roman=None,
     )  # fmt: skip
     base.update(kw)
@@ -319,12 +386,23 @@ def test_formatted_result_has_numbers_only_and_the_f1_band():
     res = _result()
     text = ev.format_result(res)
     assert "onset 100.0 %" in text and "coverage 100.0 %" in text and "transcription 99.0 %" in text
+    assert "CER 0.010 raw" in text and ".txt-only 50.0 %" in text and "placed 90.0 %" in text
     assert "same emotion 100.0 %" in text and "70-85 %" in text
-    assert ev.meets_target(res) is True
-    assert ev.meets_target(_result(transcription=0.5)) is False
-    assert ev.meets_target(_result(readable=0.9)) is False
+    assert ev.meets_target(res) is True and ev.failures(res) == []
+
+
+def test_failures_name_every_miss_with_the_required_messages():
     bad = ev.translation_accuracy([ev.EnglishUnit(0, 2, "r", "s")], [Caption(0, 2, "zzz")], _fake_judge)
-    assert ev.meets_target(_result(translation=bad)) is False
+    assert any("same emotion" in m for m in ev.failures(_result(translation=bad)))
+    assert any("transcription 50.0 %" in m for m in ev.failures(_result(
+        transcription=ev.TranscriptionResult(0.5, 1.0, 0.5, "lrc"))))  # fmt: skip
+    unreliable = ev.TranscriptionResult(0.0, 0.5, 0.5, "aligned")
+    msgs = ev.failures(_result(transcription=unreliable))
+    assert msgs == ["transcription reference unreliable: only 50 % of .lrc lines aligned"]
+    assert ev.failures(_result(unplaced_lrc=3)) == ["placement unreliable: only 70 % of .lrc lines placed"]
+    assert any("readable" in m for m in ev.failures(_result(readable=0.9)))
+    unjudged = ev.translation_accuracy([ev.EnglishUnit(0, 2, "r", "s")], [Caption(0, 2, "ok")], lambda i: [None])
+    assert any("unjudged" in m for m in ev.failures(_result(translation=unjudged)))
 
 
 def test_imagery_target_is_skipped_below_three_lines():
@@ -333,3 +411,62 @@ def test_imagery_target_is_skipped_below_three_lines():
     assert ev.translation_targets_met(t, 1.0) is True
     t.imagery_lines = 3
     assert ev.translation_targets_met(t, 1.0) is False
+
+
+# ------------------------------------------------------------------ run_song with a fake CLI
+
+
+class _AutoClient:
+    def __init__(self):
+        self.unloaded = []
+
+    def chat_json(self, model, system, user, temperature=0.2):
+        count = user.count("A: ")
+        return json.dumps({"results": [_entry(n) for n in range(1, count + 1)]})
+
+    def unload(self, model):
+        self.unloaded.append(model)
+
+
+def _fake_samples(tmp_path):
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    (samples / "song.mp3").write_bytes(b"x")
+    (samples / "song.lrc").write_text("[00:01.00]こんにちは\n[00:05.00]ありがとう\n", encoding="utf-8")
+    (samples / "song.txt").write_text("こんにちは\nHello\n\nありがとう\nThank you\n", encoding="utf-8")
+    return samples
+
+
+def _run(tmp_path, monkeypatch, keep):
+    from kanagul import cli
+    from kanagul.srt import render_srt
+
+    def fake_main(argv):
+        out = Path(argv[argv.index("--out") + 1])
+        assert "--timeline-start" in argv and argv[argv.index("--timeline-start") + 1] == "0"
+        assert [p.name for p in Path(argv[0]).parent.iterdir()] == ["song.mp3"]  # audio only, no sidecars
+        native = [Caption(0.95, 5.0, "こんにちは"), Caption(4.95, 13.0, "ありがとう")]
+        english = [Caption(0.95, 5.0, "Hello"), Caption(4.95, 13.0, "Thank you")]
+        roman = [Caption(0.95, 5.0, "konnichiwa"), Caption(4.95, 13.0, "arigatou")]
+        for suffix, caps in (("ja", native), ("ja-romaji", roman), ("ja-en", english)):
+            (out / f"song.{suffix}.srt").write_text(render_srt(caps), encoding="utf-8", newline="")
+        (out / "song.kanagul-report.txt").write_text("Flags: 0\n", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(cli, "main", fake_main)
+    spec = ev.SongSpec("song", "ja", "ja-romaji")
+    work = tmp_path / "work"
+    res = ev.run_song(spec, _fake_samples(tmp_path), work, _AutoClient(), keep=keep)
+    return res, work
+
+
+def test_run_song_scores_and_deletes_outputs_unless_keep(tmp_path, monkeypatch):
+    res, work = _run(tmp_path, monkeypatch, keep=False)
+    assert res.onset.pct == 1.0 and res.transcription.accuracy == 1.0 and res.transcription.reference_kind == "lrc"
+    assert res.placed_fraction == 1.0 and res.translation.total == 2 and res.translation.unjudged == 0
+    assert ev.failures(res) == [] and res.notes == []
+    assert not (work / "song").exists()
+    kept = tmp_path / "k"
+    kept.mkdir()
+    _, work2 = _run(kept, monkeypatch, keep=True)
+    assert (work2 / "song" / "out" / "song.ja.srt").is_file()

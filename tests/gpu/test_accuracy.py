@@ -51,19 +51,5 @@ def test_accuracy(spec, tmp_path):
     res = ev.run_song(spec, SAMPLES, tmp_path, OllamaClient())
     assert res is not None
     print("\n" + ev.format_result(res))
-    t = res.translation
-    failures = []
-    for name, value in (("onset", res.onset.pct), ("coverage", res.coverage.pct), ("transcription", res.transcription)):
-        if value < ev.ACCURACY_TARGET:
-            failures.append(f"{name} {value * 100:.1f} % < {ev.ACCURACY_TARGET * 100:.0f} %")
-    if t.same_emotion_pct < ev.SAME_EMOTION_TARGET:
-        failures.append(f"same emotion {t.same_emotion_pct * 100:.1f} % < 95 %")
-    if t.distortions:
-        failures.append(f"{t.distortions} distorted lines (target 0)")
-    if t.imagery_pct is not None and t.imagery_pct < ev.IMAGERY_TARGET:
-        failures.append(f"imagery kept {t.imagery_pct * 100:.1f} % < 85 %")
-    if t.natural != t.total:
-        failures.append(f"natural {t.natural_pct * 100:.1f} % < 100 %")
-    if res.readable < 1.0:
-        failures.append(f"readable {res.readable * 100:.1f} % < 100 % at 20 cps")
-    assert not failures, "; ".join(failures)
+    failed = ev.failures(res)
+    assert not failed, "; ".join(failed)
