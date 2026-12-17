@@ -530,3 +530,86 @@ def test_ollama_down_at_listing_does_not_stop_run(tmp_path):
     [res] = rig.run([media(tmp_path)])
     assert res.status == "ok"
     assert any("down" in w for w in rig.ui.warnings)
+
+
+LRC3 = "[00:00.00]こんにちは\n[00:10.00]さよなら\n[00:20.00]こんにちは\n"
+
+
+def test_lrc_with_bilingual_txt_uses_txt_translation(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    (tmp_path / "song.txt").write_text("こんにちは\nHello\n\nさよなら\nGoodbye\n", encoding="utf-8")
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.sources[TrackKind.NATIVE] == "lrc"
+    assert res.sources[TrackKind.EN] == "published"
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "Goodbye", "Hello"]
+    assert rig.ollama.translate_calls == []
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert "song.txt (native + Latin line pairs)" in report
+    assert "3 of 3 lines matched" in report
+
+
+def test_lrc_with_partial_txt_match_generates_rest(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    (tmp_path / "song.txt").write_text("こんにちは\nHello\n", encoding="utf-8")
+    rig = Rig()
+    [res] = rig.run([m])
+    out = texts(tmp_path / "song.ja-en.srt")
+    assert out[0] == "Hello" and out[2] == "Hello"
+    assert out[1] not in ("Hello", "Goodbye") and out[1].startswith("T")
+    assert "2 of 3 lines matched" in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+
+
+def test_en_txt_beats_sibling_txt(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    (tmp_path / "song.txt").write_text("こんにちは\nHello\n\nさよなら\nGoodbye\n", encoding="utf-8")
+    (tmp_path / "song.en.txt").write_text("One\nTwo\nThree\n", encoding="utf-8")
+    Rig().run([m])
+    assert texts(tmp_path / "song.ja-en.srt") == ["One", "Two", "Three"]
+
+
+def test_lrc_with_trilingual_txt_uses_roman_and_en(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    (tmp_path / "song.txt").write_text(
+        "こんにちは\nkonnichiwa\nGood afternoon to you all friends\n\n"
+        "さよなら\nsayonara\nGoodbye for now my dear friend\n",
+        encoding="utf-8",
+    )
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.sources[TrackKind.ROMAN] == "published"
+    assert res.sources[TrackKind.EN] == "published"
+    assert texts(tmp_path / "song.ja-romaji.srt") == ["konnichiwa", "sayonara", "konnichiwa"]
+    assert texts(tmp_path / "song.ja-en.srt")[1] == "Goodbye for now my dear friend"
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert "native + romanization + English triples" in report
+    assert "3 of 3 lines matched" in report
+
+
+def test_txt_lyrics_trilingual_without_lrc(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.txt").write_text(
+        "こんにちは\nkonnichiwa\nGood afternoon to you all friends\n\n"
+        "さよなら\nsayonara\nGoodbye for now my dear friend\n",
+        encoding="utf-8",
+    )
+    rig = Rig()
+    [res] = rig.run([m])
+    assert rig.transcriber.align_calls == [["こんにちは", "さよなら"]]
+    assert texts(tmp_path / "song.ja-romaji.srt") == ["konnichiwa", "sayonara"]
+    assert texts(tmp_path / "song.ja-en.srt") == ["Good afternoon to you all friends", "Goodbye for now my dear friend"]
+    assert rig.ollama.translate_calls == []
+
+
+def test_plain_txt_beside_lrc_is_ignored_silently(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    (tmp_path / "song.txt").write_text("こんにちは\nさよなら\nこんにちは\n", encoding="utf-8")
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.sources[TrackKind.EN] == "generated"
+    assert rig.ui.warnings == []

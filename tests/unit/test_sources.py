@@ -11,6 +11,7 @@ from kanagul.sources import (
     pair_published,
     read_lines,
     split_bilingual_txt,
+    split_trilingual_txt,
 )
 
 
@@ -160,3 +161,50 @@ def test_bilingual_not_utf8_raises(tmp_path):
     with pytest.raises(TextFileError, match="jp.txt"):
         split_bilingual_txt(p)
 
+
+
+TRIPLES = "你好世界\nni hao shi jie\nHello to the whole wide world\n\n再见朋友\nzai jian peng you\nGoodbye for now my dear friend\n"
+
+
+def write(tmp_path, text, name="song.txt"):
+    p = tmp_path / name
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_split_trilingual_txt_detects_triples(tmp_path):
+    got = split_trilingual_txt(write(tmp_path, TRIPLES))
+    assert got is not None
+    assert got.lyrics == ["你好世界", "再见朋友"]
+    assert got.roman == ["ni hao shi jie", "zai jian peng you"]
+    assert got.translation == ["Hello to the whole wide world", "Goodbye for now my dear friend"]
+
+
+def test_split_trilingual_txt_rejects_mixed_blocks(tmp_path):
+    assert split_trilingual_txt(write(tmp_path, TRIPLES + "\n你好\nni hao\n")) is None
+    # a Latin first line is not a native line
+    assert split_trilingual_txt(write(tmp_path, "Hello there\nni hao\nHello to the whole world\n")) is None
+    # a native second line is not Latin
+    assert split_trilingual_txt(write(tmp_path, "你好世界\n你好世界\nHello to the whole wide world\n")) is None
+
+
+def test_bilingual_preferred_when_both_fit(tmp_path):
+    # six lines in one block fit native/Latin pairs when lines 3 and 5 are native too
+    text = "你好\nHello\n世界\nWorld\n朋友\nFriend\n"
+    p = write(tmp_path, text)
+    assert split_bilingual_txt(p) is not None
+    assert split_trilingual_txt(p) is None
+
+
+def test_roman_line_heuristic_picks_line_2_or_3(tmp_path):
+    swapped = (
+        "你好世界\nHello to the whole wide world\nni hao shi jie\n\n"
+        "再见朋友\nGoodbye for now my dear friend\nzai jian peng you\n"
+    )
+    got = split_trilingual_txt(write(tmp_path, swapped))
+    assert got is not None
+    assert got.roman == ["ni hao shi jie", "zai jian peng you"]
+    assert got.translation[0] == "Hello to the whole wide world"
+    # neither Latin line is roughly one syllable per character
+    long = "你好\nthis is a very long first line indeed\nanother quite long second line here\n"
+    assert split_trilingual_txt(write(tmp_path, long)) is None

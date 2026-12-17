@@ -35,11 +35,11 @@ from kanagul.ollama_client import ChatClient, OllamaUnavailable
 from kanagul.romanize import ChineseNotBuilt, normalize_native, romanize
 from kanagul.scripts import detect_text_language
 from kanagul.segment import build_captions, native_limits, wrap_text
-from kanagul.sources import find_sidecars, read_lines, split_bilingual_txt
+from kanagul.sources import find_sibling_text, find_sidecars, read_lines, split_bilingual_txt, split_trilingual_txt
 from kanagul.sources import pair_published
 from kanagul.srt import write_srt
 from kanagul.report import write_report
-from kanagul.transcribe import AlignedLine, Transcript, fill_unplaced
+from kanagul.transcribe import AlignedLine, Transcript, fill_unplaced, normalize_for_match
 from kanagul.translate import translate_captions
 
 Energy = Callable[[float, float], float]
@@ -322,12 +322,59 @@ def _warn(job: FileJob, rt: _Runtime, message: str) -> None:
 # ------------------------------------------------------------------ stages
 
 
+def _match_by_native(
+    lrc_natives: list[str], pub_natives: list[str], values: list[str]
+) -> tuple[list[str | None], int]:
+    """Published values for each LRC line, matched by normalized native text (first one wins)."""
+    by_key: dict[str, str] = {}
+    for native, value in zip(pub_natives, values):
+        key = normalize_for_match(native)
+        if key:
+            by_key.setdefault(key, value)
+    out = [by_key.get(normalize_for_match(t)) for t in lrc_natives]
+    return out, sum(v is not None for v in out)
+
+
+def _sibling_text_lines(job: FileJob, rt: _Runtime, lrc_path: Path) -> tuple[_Published | None, _Published | None]:
+    """Published (roman, English) lines from a song.txt beside an .lrc lyrics file.
+
+    A sibling that is neither native/Latin pairs nor native/romanization/English
+    triples is just lyrics (the .lrc already won) and contributes nothing, silently.
+    """
+    sibling = find_sibling_text(job.media)
+    if sibling is None or job.lyrics is None:
+        return None, None
+    roman: list[str] | None = None
+    pairs = split_bilingual_txt(sibling)
+    if pairs is not None:
+        natives, english = pairs.lyrics, pairs.translation
+        shape = "native + Latin line pairs"
+    else:
+        triples = split_trilingual_txt(sibling)
+        if triples is None:
+            return None, None
+        natives, english, roman = triples.lyrics, triples.translation, triples.roman
+        shape = "native + romanization + English triples"
+    name = f"{sibling.name} ({shape})"
+    en_lines, matched = _match_by_native(job.lyrics, natives, english)
+    _warn(job, rt, f"{name}: {matched} of {len(job.lyrics)} lines matched")
+    pub_en = _Published(en_lines, "published", name, exact=False) if matched else None
+    pub_roman = None
+    if roman is not None:
+        roman_lines, roman_matched = _match_by_native(job.lyrics, natives, roman)
+        if roman_matched:
+            pub_roman = _Published(roman_lines, "published", name, exact=False)
+    return pub_roman, pub_en
+
+
 def _read_lyrics(job: FileJob, rt: _Runtime, path: Path) -> None:
     """Fill the job's lyrics and any roman/English lines embedded in the lyrics file."""
     emb_roman: list[str | None] | None = None
     emb_en: list[str | None] | None = None
     emb_en_source = "lrc-embedded"
     emb_en_name = path.name
+    emb_roman_source = "lrc-embedded"
+    emb_roman_name = path.name
     if path.suffix.lower() == ".lrc":
         result = parse_lrc("\n".join(read_lines(path)), job.duration)
         job.lrc = result.lines
@@ -348,6 +395,15 @@ def _read_lyrics(job: FileJob, rt: _Runtime, path: Path) -> None:
             emb_en_source = "published"
             emb_en_name = f"{path.name} (native + Latin line pairs)"
             _warn(job, rt, f"{path.name} read as native + Latin line pairs; the Latin lines are the published translation")
+        elif (triples := split_trilingual_txt(path)) is not None:
+            job.lyrics = triples.lyrics
+            emb_en = list(triples.translation)
+            emb_roman = list(triples.roman)
+            emb_roman_source = "published"
+            emb_roman_name = f"{path.name} (native + romanization + English triples)"
+            emb_en_source = "published"
+            emb_en_name = f"{path.name} (native + romanization + English triples)"
+            _warn(job, rt, f"{path.name} read as native + romanization + English triples; the Latin lines are published")
         else:
             job.lyrics = read_lines(path)
         job.lyric_total = len(job.lyrics)
@@ -357,9 +413,13 @@ def _read_lyrics(job: FileJob, rt: _Runtime, path: Path) -> None:
         job.lrc = None
         return
     if emb_roman is not None:
-        job.pub_roman = _Published(emb_roman, "lrc-embedded", path.name, exact=False)
+        job.pub_roman = _Published(emb_roman, emb_roman_source, emb_roman_name, exact=False)
     if emb_en is not None:
         job.pub_en = _Published(emb_en, emb_en_source, emb_en_name, exact=False)
+    if path.suffix.lower() == ".lrc":  # the user's published lines beat those embedded in the .lrc
+        txt_roman, txt_en = _sibling_text_lines(job, rt, path)
+        job.pub_roman = txt_roman or job.pub_roman
+        job.pub_en = txt_en or job.pub_en
     return None
 
 

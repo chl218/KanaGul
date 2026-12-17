@@ -62,7 +62,16 @@ Put these next to the media file, named after it (case does not matter):
 
 Notes:
 
-- A `.txt` that alternates native and English lines is split into lyrics and translation.
+- A `.txt` that alternates native and English lines (a native line, then its Latin line) is split
+  into lyrics and translation. A `.txt` whose blocks are native / romanization / English (3 lines
+  each) is split into lyrics, romanization and translation; which Latin line is the romanization
+  is decided by length (about one syllable per native character).
+- When an `.lrc` is the lyrics, a `song.txt` beside it in either of those shapes still supplies
+  your published English (and romanization for the 3-line form). Lines are paired to the `.lrc`
+  by their native text, so repeated choruses all get it; an `.lrc` line with no match is generated,
+  and the report says "N of M lines matched". Precedence: `song.en.txt` / `song.roman.txt` (or
+  `--translation` / `--roman`), then the sibling `song.txt`, then lines embedded in the `.lrc`.
+  A `.txt` in neither shape is ignored when an `.lrc` exists.
 - Write repeats (choruses) out in full in plain lyrics; kanagul does not expand "x2" markers.
 - Files from Notepad (UTF-8 with BOM, CRLF) are fine. A file that is not UTF-8 (Shift-JIS, Big5)
   fails only that input, with a message naming the file; save it as UTF-8 and re-run.
