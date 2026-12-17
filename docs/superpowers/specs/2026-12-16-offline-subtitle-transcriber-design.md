@@ -262,6 +262,14 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - **Reading speed:** English captions above **20 characters per second** get a `READING_SPEED` flag in the report. Timing comes from the native track, so kanagul can't stretch a caption. The flag tells the editor where to check.
 - **Out of scope:** singable or dubbed lyrics (syllable count, rhyme scheme), and summarizing background music under dialogue (for example "♪ soft ballad playing ♪").
 
+- **How song translation quality is measured** (decided with the user, 2026-12-17). It's scored by functional equivalence, not by matching words: does an English viewer get the same story and feeling as a native listener? For standard subtitles, the accuracy test uses these targets against the user's reference translations:
+  - semantic and emotional accuracy **≥ 95 %**
+  - **zero** factual or intent distortion (100 %)
+  - imagery preserved **≥ 85 %** of the lines that carry an image
+  - natural English flow **100 %**
+  - **100 %** of English captions at **≤ 20 characters per second**
+  - literal word overlap is reported only, with an expected band of 70–85 %
+
 ### Translation check (`--check`)
 - After translation, each source line goes to `gpt-oss:20b` with its English (in batches, with context). The model answers per line: does the meaning match, and if not, a short reason.
 - Mismatches are flagged in the report. The translation itself isn't changed (my call).
