@@ -28,8 +28,9 @@ def test_linger_capped_by_gap():
 def test_min_duration_alone_and_gap_beats_min():
     [a] = apply_timing_rules([cap(10, 10.2)])
     assert a.end == pytest.approx(a.start + MIN_CAPTION_S)
-    a, b = apply_timing_rules([cap(10, 10.2), cap(10.8, 12)])
-    assert a.end == pytest.approx(10.75 - MIN_GAP_S)
+    a, b = apply_timing_rules([cap(10, 10.2), cap(10.5, 12)])
+    assert b.start == pytest.approx(10.5)  # lead fully given up first
+    assert a.end == pytest.approx(10.5 - MIN_GAP_S)
 
 
 def test_lead_yields_first():
@@ -75,3 +76,31 @@ def test_input_not_mutated_and_sorted():
     out = apply_timing_rules(raw)
     assert raw == [cap(20, 21), cap(10, 12)]
     assert out[0].start < out[1].start
+
+
+def test_lead_yields_to_restore_minimum_duration():
+    a, b = apply_timing_rules([cap(10, 10.2), cap(11.06, 13)])
+    assert a.end - a.start == pytest.approx(MIN_CAPTION_S)
+    assert b.start == pytest.approx(a.end + MIN_GAP_S)  # lead reduced just enough
+    assert 11.01 < b.start < 11.06
+    assert b.start - a.end >= MIN_GAP_S - 1e-9
+
+
+def test_lead_yields_partly_when_raw_start_is_too_close_for_full_minimum():
+    a, b = apply_timing_rules([cap(10, 10.2), cap(10.5, 12)])
+    assert b.start == pytest.approx(10.5)
+    assert a.end == pytest.approx(10.5 - MIN_GAP_S)
+
+
+def test_no_sub_frame_cue_when_lead_yields():
+    for gap in (0.1, 0.12, 0.15, 0.2, 0.3):
+        a, b = apply_timing_rules([cap(10, 10.2), cap(10 + gap, 12)])
+        assert a.end - a.start >= 1 / 24 - 1e-9, gap
+
+
+def test_degenerate_exact_ends():
+    a, b = apply_timing_rules([cap(5.0, 5.5), cap(5.05, 6.0)])
+    assert b.start == pytest.approx(5.05)
+    assert a.end == pytest.approx(b.start)  # gap dropped
+    a, b = apply_timing_rules([cap(0.0, 1.0), cap(0.0, 2.0)])
+    assert (a.start, a.end, b.start) == (0.0, pytest.approx(0.001), 0.0)

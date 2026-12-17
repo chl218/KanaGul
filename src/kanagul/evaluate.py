@@ -19,7 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kanagul.config import MAX_CAPTION_MUSIC_S, MAX_EARLY_S, MIN_GAP_S, MIN_CAPTION_S, TRANSLATION_FAILED
+from kanagul.config import MAX_CAPTION_MUSIC_S, MAX_EARLY_S, MIN_CAPTION_S, MIN_GAP_S, TRANSLATION_FAILED
 from kanagul.models import Caption
 
 ACCURACY_TARGET = 0.98  # onset, coverage and transcription
