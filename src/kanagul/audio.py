@@ -12,11 +12,9 @@ def _tail(data: bytes | None) -> str:
     return (data or b"").decode("utf-8", "replace").strip()[-300:]
 
 
-def probe_duration(src: Path) -> float:
-    """Duration in seconds of the first audio stream; MediaError if none or zero."""
+def _ffprobe(src: Path, entries: str, *select: str) -> str:
     args = [
-        "ffprobe", "-v", "error", "-select_streams", "a:0",
-        "-show_entries", "stream=duration:format=duration",
+        "ffprobe", "-v", "error", *select, "-show_entries", entries,
         "-of", "default=noprint_wrappers=1:nokey=1", str(src),
     ]  # fmt: skip
     try:
@@ -25,17 +23,23 @@ def probe_duration(src: Path) -> float:
         raise MediaError(f"{src.name}: cannot run ffprobe ({e})") from e
     if proc.returncode != 0:
         raise MediaError(f"{src.name}: ffprobe failed: {_tail(proc.stderr)}")
-    text = proc.stdout.decode("utf-8", "replace")
-    # The first parsable value is the stream duration; fall back to the container's.
-    for line in text.split():
-        try:
-            seconds = float(line)
-        except ValueError:
-            continue
-        if seconds > 0:
-            return seconds
-        break
-    raise MediaError(f"{src.name}: no audio stream or zero duration")
+    return proc.stdout.decode("utf-8", "replace").strip()
+
+
+def probe_duration(src: Path) -> float:
+    """Duration in seconds of the first audio stream; MediaError if none or zero."""
+    stream = _ffprobe(src, "stream=duration", "-select_streams", "a:0")
+    if not stream:  # no audio stream at all (the container may still have a duration)
+        raise MediaError(f"{src.name}: no audio stream")
+    if stream == "N/A":  # stream reports no duration; use the container's
+        stream = _ffprobe(src, "format=duration")
+    try:
+        seconds = float(stream)
+    except ValueError:
+        seconds = 0.0
+    if seconds <= 0:
+        raise MediaError(f"{src.name}: audio has zero or unknown duration")
+    return seconds
 
 
 def extract_audio(src: Path, dst: Path, rate: int, channels: int) -> Path:

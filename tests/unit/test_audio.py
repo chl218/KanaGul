@@ -54,3 +54,36 @@ def test_probe_duration_reads_seconds(monkeypatch, tmp_path):
     )
     assert probe_duration(tmp_path / "a b.mp3") == 12.5
     assert isinstance(calls[0], list) and str(tmp_path / "a b.mp3") in calls[0]
+
+
+def _probe_by_entries(monkeypatch, stream_out: bytes, format_out: bytes):
+    """Fake ffprobe: prints a section only if the call asks for it, like the real tool."""
+
+    def run(args, **kw):
+        entries = args[args.index("-show_entries") + 1]
+        out = b""
+        if "stream=" in entries:
+            out += stream_out
+        if "format=" in entries:
+            out += format_out
+        return CompletedProcess(args, 0, out, b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+def test_probe_duration_video_only_file_raises(monkeypatch, tmp_path):
+    # No audio stream: the stream section is empty but the container still has a duration.
+    _probe_by_entries(monkeypatch, b"", b"30.0\n")
+    with pytest.raises(MediaError, match="clip.mp4"):
+        probe_duration(tmp_path / "clip.mp4")
+
+
+def test_probe_duration_stream_na_falls_back_to_format(monkeypatch, tmp_path):
+    _probe_by_entries(monkeypatch, b"N/A\n", b"42.5\n")
+    assert probe_duration(tmp_path / "clip.mkv") == 42.5
+
+
+def test_probe_duration_stream_na_and_format_na_raises(monkeypatch, tmp_path):
+    _probe_by_entries(monkeypatch, b"N/A\n", b"N/A\n")
+    with pytest.raises(MediaError, match="clip.mkv"):
+        probe_duration(tmp_path / "clip.mkv")
