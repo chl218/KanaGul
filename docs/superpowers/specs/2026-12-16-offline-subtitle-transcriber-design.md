@@ -262,6 +262,16 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - **Reading speed:** English captions above **20 characters per second** get a `READING_SPEED` flag in the report. Timing comes from the native track, so kanagul can't stretch a caption. The flag tells the editor where to check.
 - **Out of scope:** singable or dubbed lyrics (syllable count, rhyme scheme), and summarizing background music under dialogue (for example "♪ soft ballad playing ♪").
 
+- **How songs are sent to the translation model** (decided with the user, 2026-12-17). These are guardrails for a 9B-class model, which tends to guess pronouns, switch perspective partway through a verse, render metaphors literally, and lose context when it sees isolated lines:
+  - **Whole stanzas, not isolated lines.** In song mode, captions are grouped into stanzas: a gap in the vocals of **≥ 2.0 s** starts a new stanza, and a stanza is at most **12 captions** (my call). Each stanza is sent whole, as numbered items **1..k** for that request. The program maps the numbers back to captions, so the model never numbers context. No separate `context:` lines are sent. Instead, the request carries the previous stanza's finished English as a plain-text reference block, labelled as not for translation.
+  - **Two passes per song (song mode only):**
+    - **Pass 1, meaning:** the whole song at once. It returns JSON with a short summary of the story and feeling, the **perspective** (who speaks to whom, for example "I → you" or "unspecified"), and notes on idioms, double meanings and imagery.
+    - **Pass 2, subtitles:** stanza by stanza, using pass 1's notes. It writes natural, concise English lines, at most 42 characters per line, keeping the perspective from pass 1 and the ambiguity and imagery rules above.
+    - Speech mode keeps one pass, because 1 h+ inputs make two passes too slow.
+  - **Strict replies:** Ollama structured output with a JSON schema that requires exactly k items. The reply is validated by item number, and a missing item is retried on its own, inside its stanza, never as an isolated line.
+  - **Expectations:** a 9B model typically gives about 85–90 % usable raw output on lyrics. The report's flags and `--check` are the post-editing guide. The ≥ 95 % emotional-accuracy target is the goal the accuracy test measures, not a promise.
+  - **QA flags** (from `--check`, judged by gpt-oss:20b): `PERSPECTIVE_FLIP` when a line changes person with no cue in the lyric, `STIFF_ENGLISH` for robotic or literal phrasing, and `READING_SPEED` for more than 20 characters per second (computed, not judged).
+
 - **How song translation quality is measured** (decided with the user, 2026-12-17). It's scored by functional equivalence, not by matching words: does an English viewer get the same story and feeling as a native listener? For standard subtitles, the accuracy test uses these targets against the user's reference translations:
   - semantic and emotional accuracy **≥ 95 %**
   - **zero** factual or intent distortion (100 %)
