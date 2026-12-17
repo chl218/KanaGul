@@ -224,3 +224,45 @@ class VocalEnergy:
         if sq <= 0.0:
             return float("-inf")
         return 10.0 * math.log10(sq / int(self._cum_n[i1] - self._cum_n[i0]))
+
+    def __call__(self, start: float, end: float) -> float:
+        return self.db(start, end)
+
+    def onsets(self, threshold_db: float, quiet_s: float, window_s: float) -> list[float]:
+        """Times (s) where the voice comes back in after a quiet stretch.
+
+        The short-window level (`window_s`, sampled every frame) is compared with
+        `threshold_db`. An onset is a frame where it crosses up through the
+        threshold after staying below it for at least `quiet_s`. The time is then
+        moved to the first single frame at or above the threshold, because the
+        forward-looking window crosses a few frames before the voice itself starts.
+        """
+        import numpy as np
+
+        n = self._frames
+        if n == 0:
+            return []
+        k = max(1, round(window_s / self._frame_s))
+        i = np.arange(n)
+        j = np.minimum(n, i + k)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            win = self._level(self._cum_sq[j] - self._cum_sq[i], self._cum_n[j] - self._cum_n[i])
+            frame = self._level(self._cum_sq[i + 1] - self._cum_sq[i], self._cum_n[i + 1] - self._cum_n[i])
+        above = win >= threshold_db
+        hot = frame >= threshold_db
+        # next_hot[t] = first frame >= t that is itself at or above the threshold
+        next_hot = np.where(hot, i, n)
+        next_hot = np.minimum.accumulate(next_hot[::-1])[::-1]
+        quiet = max(1, round(quiet_s / self._frame_s))
+        run = np.cumsum(~above)  # run[t] = quiet frames in [0, t]
+        out: list[float] = []
+        for t in np.nonzero(above[1:] & ~above[:-1])[0] + 1:
+            if t >= quiet and run[t - 1] - (run[t - quiet - 1] if t > quiet else 0) == quiet:
+                out.append(float(next_hot[t]) * self._frame_s)
+        return out
+
+    @staticmethod
+    def _level(sq, count):
+        import numpy as np
+
+        return np.where(sq > 0, 10.0 * np.log10(np.where(sq > 0, sq, 1.0) / np.maximum(count, 1)), -200.0)
