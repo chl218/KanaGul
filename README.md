@@ -1,8 +1,95 @@
 # kanagul
 
-Offline Python CLI that makes SRT subtitle tracks (native, romanized, English) from songs.
+Offline Python CLI that makes SRT subtitle tracks (native, romanized, English) from songs
+and video audio, for import into DaVinci Resolve. Japanese and Korean work today; Chinese
+(Mandarin and Cantonese) is coming, and Chinese files fail with "Chinese support is not
+built yet".
 
-Work in progress.
+Everything runs on your machine: Whisper large-v3 and Demucs on the GPU, translation through
+a local Ollama. Only `kanagul setup` downloads anything.
+
+## Install
+
+Needs Windows 11, an NVIDIA GPU with CUDA drivers (developed on an RTX 4090 Laptop, 16 GB),
+[uv](https://docs.astral.sh/uv/), ffmpeg and ffprobe on PATH, and
+[Ollama](https://ollama.com).
+
+```
+uv tool install .
+kanagul setup
+ollama pull qwen3.5:9b
+ollama pull gpt-oss:20b      # only for --check
+```
+
+`kanagul setup` downloads the pinned Whisper and Demucs models into
+`%USERPROFILE%\.cache\kanagul\models` (override with `KANAGUL_HOME`), checks their SHA-256,
+and checks ffmpeg and Ollama. `kanagul setup --verify` re-checks the files and downloads nothing.
+Keep ffmpeg updated (`winget upgrade Gyan.FFmpeg`); old builds mis-read some containers.
+
+## Usage
+
+```
+kanagul "song.mp3"                          # transcribe, romanize, translate
+kanagul "song.mp3" --music                  # song mode: vocal separation, sung-line captions
+kanagul "song.mp3" --realign                # re-time the .lrc lyrics against the audio
+kanagul "C:\music\album"                   # every media file in a folder (one level)
+kanagul "*.mp3" --out subs --overwrite
+kanagul "song.mp3" --check                  # second model flags translation mismatches
+kanagul "talk.mp4" --lang ja --no-translate
+```
+
+Outputs go next to each input (or into `--out`): `<stem>.<lang>.srt`, `<stem>.<lang>-romaji.srt`
+(`-pinyin` / `-yale` for Chinese, coming) and `<stem>.<lang>-en.srt`, plus
+`<stem>.kanagul-report.txt`, which lists every caption kanagul is unsure of. All three SRTs have
+the same number of captions and identical timestamps. Existing outputs are skipped unless you pass
+`--overwrite`. Run `kanagul --help` for every option. Exit codes: 0 ok, 1 a file failed, 2 usage
+or setup problem, 130 interrupted.
+
+Without `--music`, audio is treated as speech (VAD, captions up to 6 s). With it, or when a
+lyrics file is found, the file is a song: Demucs isolates the vocals first, the hallucination
+guard drops text sung over silence, and captions can run up to 8 s.
+
+## Matching file names
+
+Put these next to the media file, named after it (case does not matter):
+
+| File | Meaning |
+|---|---|
+| `song.lrc` | lyrics with times; used as the native captions (an `.lrc` wins over a `.txt`) |
+| `song.txt` | lyrics without times; Whisper aligns them to the audio |
+| `song.en.txt` | published English translation, used instead of the model's |
+| `song.roman.txt` | published romanization, used instead of the generated one |
+
+Notes:
+
+- A `.txt` that alternates native and English lines is split into lyrics and translation.
+- Write repeats (choruses) out in full in plain lyrics; kanagul does not expand "x2" markers.
+- Files from Notepad (UTF-8 with BOM, CRLF) are fine. A file that is not UTF-8 (Shift-JIS, Big5)
+  fails only that input, with a message naming the file; save it as UTF-8 and re-run.
+- `--lyrics`, `--translation` and `--roman` give these files explicitly for a single input.
+
+## When to use `--realign` and `--lang yue`
+
+- `--realign`: the `.lrc` times are used as they are by default. Use `--realign` when they are
+  off (lyrics timed for another version, or a rough hand-made `.lrc`). The line count stays the
+  same; only the times change.
+- `--lang yue`: Cantonese (coming). Detection can label Cantonese speech as Mandarin, so ask for
+  Cantonese explicitly with `--lang yue`.
+- `--lang ja` / `ko` / `en` skips language detection, which is worth doing for mixed-language or
+  very short audio.
+
+## Importing into DaVinci Resolve
+
+1. Create or open the timeline. Resolve timelines start at 01:00:00:00 and SRT times start at
+   zero; Resolve places an imported SRT at the timeline start, so the captions should begin in
+   sync with the first frame. (Not yet confirmed on Resolve 21.2.)
+2. Import each SRT as its own subtitle track (File > Import > Subtitle, or drag it onto the
+   timeline), so the native, romanized and English lines can be styled and toggled separately.
+3. In each track's subtitle style choose a font that covers CJK (for example Yu Gothic, Malgun
+   Gothic or Microsoft JhengHei); the default font shows boxes instead of Japanese or Korean.
+
+The SRTs are UTF-8 without a BOM. If Resolve shows garbled CJK text, report it: the plan is to
+switch to a BOM then.
 
 ## Prerequisites
 
@@ -12,6 +99,8 @@ On a fresh Windows machine, `uv tool install .` may need the
 cutlet) ships only as source and is compiled during install.
 
 ## Romanization libraries
+
+Chinese (pypinyin, pycantonese, OpenCC) is not built yet.
 
 - **Japanese:** cutlet + fugashi + unidic-lite (modified Hepburn, with macrons added by kanagul).
 - **Korean:** an in-repo rule set (`src/kanagul/romanize/korean_rules.py`) applies the
