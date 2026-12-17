@@ -613,3 +613,68 @@ def test_plain_txt_beside_lrc_is_ignored_silently(tmp_path):
     [res] = rig.run([m])
     assert res.sources[TrackKind.EN] == "generated"
     assert rig.ui.warnings == []
+
+
+def _sibling_run(tmp_path, lrc, txt):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(lrc, encoding="utf-8")
+    (tmp_path / "song.txt").write_text(txt, encoding="utf-8")
+    rig = Rig()
+    rig.run([m])
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    return texts(tmp_path / "song.ja-en.srt"), report, rig
+
+
+def test_lrc_fragments_get_the_whole_published_line(tmp_path):
+    lrc = "[00:00.00]こんに\n[00:05.00]ちは\n[00:10.00]さよ\n[00:15.00]な\n[00:20.00]ら\n"
+    txt = "こんにちは\nHello there\n\nさよなら\nGoodbye now\n"
+    out, report, rig = _sibling_run(tmp_path, lrc, txt)
+    assert out == ["Hello there"] * 2 + ["Goodbye now"] * 3
+    assert "5 of 5 lines matched (0 exact, 5 fragments, 0 joined)" in report
+    assert rig.ollama.translate_calls == []
+
+
+def test_lrc_line_joining_published_lines(tmp_path):
+    lrc = "[00:00.00]こんにちはさようなら\n[00:10.00]ありがとう\n"
+    txt = "こんにちは\nHello\n\nさようなら\nGoodbye\n\nありがとう\nThanks\n"
+    out, report, _ = _sibling_run(tmp_path, lrc, txt)
+    assert out == ["Hello Goodbye", "Thanks"]
+    assert "2 of 2 lines matched (1 exact, 0 fragments, 1 joined)" in report
+
+
+def test_longest_span_preferred(tmp_path):
+    # "あい" joined with "う" equals the published "あいう"; the 3-line span must win over a 2-line one
+    lrc = "[00:00.00]あ\n[00:05.00]い\n[00:10.00]う\n"
+    txt = "あい\nShort\n\nあいう\nLong\n\nう\nOne\n"
+    out, _, _ = _sibling_run(tmp_path, lrc, txt)
+    assert out == ["Long"] * 3
+
+
+def test_chorus_repeated_with_fragments(tmp_path):
+    lrc = "[00:00.00]こんに\n[00:05.00]ちは\n[00:10.00]さよなら\n[00:15.00]こんに\n[00:20.00]ちは\n"
+    txt = "こんにちは\nHello\n\nさよなら\nBye\n"
+    out, report, _ = _sibling_run(tmp_path, lrc, txt)
+    assert out == ["Hello", "Hello", "Bye", "Hello", "Hello"]
+    assert "5 of 5 lines matched (1 exact, 4 fragments, 0 joined)" in report
+
+
+def test_partial_substring_does_not_match(tmp_path):
+    lrc = "[00:00.00]こんに\n[00:10.00]ちはさ\n"
+    txt = "こんにちは\nHello\n\nさようなら\nGoodbye\n"
+    out, report, rig = _sibling_run(tmp_path, lrc, txt)
+    assert out == ["T1", "T2"]
+    assert "0 of 2 lines matched" in report
+
+
+def test_trilingual_fragments_and_joins_carry_roman(tmp_path):
+    lrc = "[00:00.00]こんに\n[00:05.00]ちは\n[00:10.00]さよならありがとう\n"
+    txt = (
+        "こんにちは\nkonnichiwa\nGood afternoon to you all friends\n\n"
+        "さよなら\nsayonara\nGoodbye for now my dear friend\n\n"
+        "ありがとう\narigatou\nThank you so very much indeed\n"
+    )
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(lrc, encoding="utf-8")
+    (tmp_path / "song.txt").write_text(txt, encoding="utf-8")
+    Rig().run([m])
+    assert texts(tmp_path / "song.ja-romaji.srt") == ["konnichiwa", "konnichiwa", "sayonara arigatou"]

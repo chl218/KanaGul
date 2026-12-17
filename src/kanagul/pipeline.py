@@ -322,17 +322,73 @@ def _warn(job: FileJob, rt: _Runtime, message: str) -> None:
 # ------------------------------------------------------------------ stages
 
 
-def _match_by_native(
-    lrc_natives: list[str], pub_natives: list[str], values: list[str]
-) -> tuple[list[str | None], int]:
-    """Published values for each LRC line, matched by normalized native text (first one wins)."""
-    by_key: dict[str, str] = {}
-    for native, value in zip(pub_natives, values):
-        key = normalize_for_match(native)
+_MAX_SPAN = 4
+
+
+@dataclass
+class _Pairing:
+    """For each LRC line, the indices of the published lines that cover it (None if none)."""
+
+    spans: list[tuple[int, ...] | None]
+    exact: int = 0
+    fragments: int = 0
+    joined: int = 0
+
+    @property
+    def matched(self) -> int:
+        return self.exact + self.fragments + self.joined
+
+    def values(self, published: list[str]) -> list[str | None]:
+        return [None if sp is None else " ".join(published[k] for k in sp) for sp in self.spans]
+
+
+def _pair_by_native(lrc_natives: list[str], pub_natives: list[str]) -> _Pairing:
+    """Pair LRC lines with published lines by normalized native text.
+
+    Per LRC line, in order: an exact key; else 2-4 consecutive LRC lines whose joined
+    keys equal one whole published key (fragments, each gets that line); else a key
+    equal to 2-4 consecutive published lines joined (it gets them joined). The longest
+    span wins; mid-line substrings never match.
+    """
+    keys = [normalize_for_match(t) for t in lrc_natives]
+    pub_keys = [normalize_for_match(t) for t in pub_natives]
+    exact: dict[str, int] = {}
+    for k, key in enumerate(pub_keys):
         if key:
-            by_key.setdefault(key, value)
-    out = [by_key.get(normalize_for_match(t)) for t in lrc_natives]
-    return out, sum(v is not None for v in out)
+            exact.setdefault(key, k)
+    joins: dict[int, dict[str, int]] = {}
+    for n in range(2, _MAX_SPAN + 1):
+        table = joins[n] = {}
+        for k in range(len(pub_keys) - n + 1):
+            window = pub_keys[k : k + n]
+            if all(window):
+                table.setdefault("".join(window), k)
+    result = _Pairing([None] * len(keys))
+    i = 0
+    while i < len(keys):
+        if keys[i] in exact:
+            result.spans[i] = (exact[keys[i]],)
+            result.exact += 1
+            i += 1
+            continue
+        for n in range(min(_MAX_SPAN, len(keys) - i), 1, -1):
+            window = keys[i : i + n]
+            if all(window) and "".join(window) in exact:
+                for j in range(i, i + n):
+                    result.spans[j] = (exact["".join(window)],)
+                result.fragments += n
+                i += n
+                break
+        else:
+            if keys[i]:
+                for n in range(_MAX_SPAN, 1, -1):
+                    k = joins[n].get(keys[i])
+                    if k is not None:
+                        result.spans[i] = tuple(range(k, k + n))
+                        result.joined += 1
+                        break
+            i += 1
+    return result
 
 
 def _sibling_text_lines(job: FileJob, rt: _Runtime, lrc_path: Path) -> tuple[_Published | None, _Published | None]:
@@ -356,14 +412,16 @@ def _sibling_text_lines(job: FileJob, rt: _Runtime, lrc_path: Path) -> tuple[_Pu
         natives, english, roman = triples.lyrics, triples.translation, triples.roman
         shape = "native + romanization + English triples"
     name = f"{sibling.name} ({shape})"
-    en_lines, matched = _match_by_native(job.lyrics, natives, english)
-    _warn(job, rt, f"{name}: {matched} of {len(job.lyrics)} lines matched")
-    pub_en = _Published(en_lines, "published", name, exact=False) if matched else None
+    pairing = _pair_by_native(job.lyrics, natives)
+    _warn(
+        job, rt,
+        f"{name}: {pairing.matched} of {len(job.lyrics)} lines matched "
+        f"({pairing.exact} exact, {pairing.fragments} fragments, {pairing.joined} joined)",
+    )  # fmt: skip
+    pub_en = _Published(pairing.values(english), "published", name, exact=False) if pairing.matched else None
     pub_roman = None
-    if roman is not None:
-        roman_lines, roman_matched = _match_by_native(job.lyrics, natives, roman)
-        if roman_matched:
-            pub_roman = _Published(roman_lines, "published", name, exact=False)
+    if roman is not None and pairing.matched:
+        pub_roman = _Published(pairing.values(roman), "published", name, exact=False)
     return pub_roman, pub_en
 
 
