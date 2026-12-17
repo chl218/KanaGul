@@ -71,3 +71,10 @@ def test_wrapped_lines_stay_within_per_line_limit():
         lines = c.text.split("\n")
         assert len(lines) <= MAX_LINES_NATIVE
         assert all(len(line) <= MAX_CHARS_CJK for line in lines)
+
+
+def test_single_stretched_word_is_capped_at_max_duration():
+    caps = build_captions([w("long ", 10.0, 31.0)], "en", "speech")
+    assert (caps[0].start, caps[0].end) == (10.0, 16.0)
+    caps = build_captions([w("long ", 10.0, 31.0)], "en", "music")
+    assert caps[0].end == 18.0

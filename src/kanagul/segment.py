@@ -98,8 +98,8 @@ def build_captions(words: list[Word], lang: Lang, mode: Literal["speech", "music
     if cur:
         groups.append(cur)
 
-    captions = [
-        Caption(g[0].start, g[-1].end, wrap_text(_join(g, lang), max_chars, max_lines))
+    captions = [  # one stretched word cannot be split, so cap the end at max_dur
+        Caption(g[0].start, min(g[-1].end, g[0].start + max_dur), wrap_text(_join(g, lang), max_chars, max_lines))
         for g in groups
     ]
     for i, cap in enumerate(captions):
