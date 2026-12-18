@@ -1,8 +1,8 @@
 # kanagul
 
 Offline Python CLI that makes SRT subtitle tracks (native, romanized, English) from songs
-and video audio, for import into DaVinci Resolve. Japanese, Korean and Chinese
-(Mandarin and Cantonese) are supported.
+and video audio, for import into DaVinci Resolve. Japanese, Korean, Chinese (Mandarin and
+Cantonese) and English are supported (English audio gets a native track only).
 
 Everything runs on your machine: Whisper large-v3 and Demucs on the GPU, translation through
 a local Ollama. Only `kanagul setup` downloads anything.
@@ -14,15 +14,26 @@ Needs Windows 11, an NVIDIA GPU with CUDA drivers (developed on an RTX 4090 Lapt
 [Ollama](https://ollama.com).
 
 ```
-uv tool install .
+uv tool install . -c constraints.txt
+uv tool update-shell         # once: puts uv's tool folder on PATH (open a new terminal after)
 kanagul setup
 ollama pull qwen3.5:9b
 ollama pull gpt-oss:20b      # only for --check
 ```
 
+`-c constraints.txt` is the supported install: `uv tool install` does not read `uv.lock`, so
+`constraints.txt` (exported from the lock) pins every dependency to the tested and audited
+versions. torch and torchaudio still come from the PyTorch cu126 index set in `pyproject.toml`.
+After changing `uv.lock`, regenerate it with
+`uv export --frozen --no-dev --no-emit-project --no-hashes --format requirements-txt -o constraints.txt`
+(a unit test fails while the two differ). To update an installed copy, re-run the install
+line with `--force`.
+
 `kanagul setup` downloads the pinned Whisper and Demucs models into
 `%USERPROFILE%\.cache\kanagul\models` (override with `KANAGUL_HOME`), checks their SHA-256,
 and checks ffmpeg and Ollama. `kanagul setup --verify` re-checks the files and downloads nothing.
+`setup` as the first word is always this command; to transcribe a file or folder named `setup`,
+write it as `./setup`.
 Keep ffmpeg updated (`winget upgrade Gyan.FFmpeg`); old builds mis-read some containers.
 
 ## Usage
@@ -118,7 +129,7 @@ switch to a BOM then.
 
 ## Prerequisites
 
-On a fresh Windows machine, `uv tool install .` may need the
+On a fresh Windows machine, `uv tool install . -c constraints.txt` may need the
 [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
 ("Desktop development with C++"). The Japanese dependency `mojimoji` (pulled in by
 cutlet) ships only as source and is compiled during install.
@@ -181,9 +192,14 @@ by its native text, and has `gpt-oss:20b` judge whether the meanings agree (mean
 wording). Lines whose lyric is already English are skipped. Output goes to the gitignored
 `samples/probe/`.
 
-Result with the shipped prompt and batch size (no tuning needed), one run per song, judged
-with a symmetric rule (our line must not omit or contradict the published meaning; extra
-published text that belongs to a neighbouring line, and wording or style, are not differences):
+The table below is historical: it was measured with the earlier per-batch prompt, before
+songs were translated by stanza with a whole-song meaning pass, and it has not been re-run
+with the shipped prompt. The current numbers come from `scripts/evaluate.py` (dev-only, needs
+`samples/`): on the four sample songs, 36-75 % of lines keep the same meaning and emotion,
+against the 95 % target. Where exact English matters, give a published translation with
+`--translation`. One run per song, judged with a symmetric rule (our line must not omit or
+contradict the published meaning; extra published text that belongs to a neighbouring line,
+and wording or style, are not differences):
 
 | Song language | Captions | Match exact / fuzzy / none | English-lyric skipped | Judged n | Same meaning |
 |---|---|---|---|---|---|
