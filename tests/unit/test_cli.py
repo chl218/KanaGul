@@ -204,15 +204,6 @@ def test_setup_ffmpeg_missing_exit_2(monkeypatch, env, capsys):
     assert "ffmpeg" in capsys.readouterr().err
 
 
-def test_setup_is_a_subcommand_unless_a_file_named_setup_exists(monkeypatch, env, tmp_path):
-    (tmp_path / "setup").write_bytes(b"x")
-    monkeypatch.chdir(tmp_path)
-    called = []
-    monkeypatch.setattr(cli, "_setup", lambda args: called.append(args) or 0)
-    cli.main(["setup"])
-    assert called == []  # it was run as an input path instead
-
-
 def test_unknown_whisper_model_is_usage_error(env, capsys):
     assert cli.main([str(env["media"]), "--whisper-model", "tiny"]) == 2
     assert "tiny" in capsys.readouterr().err
@@ -407,3 +398,14 @@ def test_lyric_marks_option(env, capsys):
     cli.main([str(env["media"]), "--lyric-marks", "italic"])
     assert [r[1].lyric_marks for r in env["runs"]] == ["none", "italic"]
     assert cli.main([str(env["media"]), "--lyric-marks", "bold"]) == 2
+
+
+def test_setup_is_a_subcommand_even_with_a_setup_folder_here(monkeypatch, tmp_path):
+    (tmp_path / "setup").mkdir()
+    monkeypatch.chdir(tmp_path)
+    calls = []
+    monkeypatch.setattr(cli, "_setup", lambda args: calls.append(args.verify) or 0)
+    monkeypatch.setattr(cli, "_run", lambda argv: calls.append(argv) or 0)
+    assert cli.main(["setup", "--verify"]) == 0
+    assert cli.main(["./setup"]) == 0  # the folder named setup, as an input
+    assert calls == [True, ["./setup"]]

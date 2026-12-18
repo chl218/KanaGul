@@ -65,7 +65,8 @@ def _run_parser() -> argparse.ArgumentParser:
         description="Offline subtitle maker: native, romanized and English SRT tracks from "
         "songs and video audio. Run 'kanagul setup' once to download the models.",
         epilog="kanagul setup [--verify]   download the Whisper and Demucs models and check\n"
-        "                               ffmpeg and Ollama (--verify re-checks the files instead)",
+        "                               ffmpeg and Ollama (--verify re-checks the files instead)\n"
+        "An input file or folder named setup is given as ./setup.",
     )
     p.add_argument("--version", action="store_true", help="print the version and exit")
     p.add_argument("inputs", nargs="*", help="media files, glob patterns and/or folders")
@@ -377,7 +378,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     _make_streams_safe()
     try:
-        if argv and argv[0] == "setup" and not Path("setup").exists():
+        # "setup" is always the subcommand; a file or folder named setup is given as ./setup.
+        if argv and argv[0] == "setup":
             return _setup(_setup_parser().parse_args(argv[1:]))
         return _run(argv)
     except UsageError as e:
