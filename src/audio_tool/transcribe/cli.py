@@ -41,6 +41,11 @@ def build_parser() -> ToolParser:
         prog="audio-tool transcribe",
         description="Turns songs and speech (Japanese, Korean, Chinese, English) into subtitles: "
         "one SRT in the original script and one romanized. English comes from 'audio-tool translate'.",
+        examples=[
+            "audio-tool transcribe song.mp3 --music",
+            "audio-tool transcribe song.mp3 --lyrics song.lrc --realign",
+            "audio-tool transcribe talks/ --lang ja --out subs",
+        ],
     )
     g = p.add_argument_group(INPUT)
     g.add_argument("files", nargs="*", help="Audio or video files, patterns such as *.mp3, or folders")
@@ -49,10 +54,10 @@ def build_parser() -> ToolParser:
     g.add_argument("--roman", metavar="FILE", help="Published romanization for a single input with lyrics  [default: song.roman.txt beside it]")
     g = p.add_argument_group(PROCESSING)
     g.add_argument("--music", action="store_true", help="Song mode: isolates the vocals first, captions follow sung lines")
-    g.add_argument("--lang", choices=["auto", "ja", "ko", "zh", "yue", "en"], default="auto", help="Language of every input (yue is Cantonese)")
+    g.add_argument("--lang", metavar="LANG", choices=["auto", "ja", "ko", "zh", "yue", "en"], default="auto", help="Language of every input (yue is Cantonese)")
     g.add_argument("--realign", action="store_true", help="Re-time .lrc lyrics against the audio instead of using their times")
     g.add_argument("--no-romaji", action="store_true", help="Skip the romanized track")
-    g.add_argument("--cantonese-style", choices=["yale", "jyutping"], default="yale", help="Cantonese romanization")
+    g.add_argument("--cantonese-style", metavar="STYLE", choices=["yale", "jyutping"], default="yale", help="Cantonese romanization")
     g.add_argument("--whisper-model", metavar="NAME", default=DEFAULT_WHISPER, help="Speech recognition model")
     g = p.add_argument_group(OUTPUT)
     g.add_argument("--out", metavar="DIR", help="Where to write  [default: next to each input]")

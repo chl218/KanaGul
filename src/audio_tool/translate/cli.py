@@ -34,6 +34,11 @@ def build_parser() -> ToolParser:
         prog="audio-tool translate",
         description="Translates Japanese, Korean or Chinese subtitles and lyrics into English with a local "
         "Ollama model. The result has the same format, lines and times as the input.",
+        examples=[
+            "audio-tool translate song.ja.srt",
+            "audio-tool translate *.lrc --check",
+            "audio-tool translate song.ja.srt --translation english.txt --overwrite",
+        ],
     )
     g = p.add_argument_group(INPUT)
     g.add_argument("files", nargs="*", help=".srt, .lrc or .txt files, patterns such as *.lrc, or folders (their native .srt files)")
@@ -41,7 +46,7 @@ def build_parser() -> ToolParser:
     g.add_argument("--translation", metavar="FILE", help="Published English for a single input, used where it matches  [default: song.en.txt or a bilingual song.txt beside it]")
     g = p.add_argument_group(PROCESSING)
     g.add_argument("--music", action="store_true", help="Treat an .srt as a song; .lrc and .txt always are, and so is an .srt with its lyrics beside it")
-    g.add_argument("--lang", choices=["auto", "ja", "ko", "zh", "yue"], default="auto", help="Language of every input (yue is Cantonese)")
+    g.add_argument("--lang", metavar="LANG", choices=["auto", "ja", "ko", "zh", "yue"], default="auto", help="Language of every input (yue is Cantonese)")
     g.add_argument("--llm", metavar="MODEL", default=DEFAULT_LLM, help="Ollama model that translates")
     g.add_argument("--check", action="store_true", help="Flag doubtful lines in the report with a second model")
     g.add_argument("--check-llm", metavar="MODEL", default=DEFAULT_CHECK_LLM, help="Ollama model for --check")
@@ -49,7 +54,7 @@ def build_parser() -> ToolParser:
     g = p.add_argument_group(OUTPUT)
     g.add_argument("--out", metavar="DIR", help="Where to write  [default: next to each input]")
     g.add_argument("--overwrite", action="store_true", help="Replace existing English instead of skipping that input")
-    g.add_argument("--lyric-marks", choices=["none", "notes", "italic"], default="none", help="Mark sung lines in the .srt of a song: notes is \u266a line \u266a, italic is <i>line</i>")
+    g.add_argument("--lyric-marks", metavar="MARKS", choices=["none", "notes", "italic"], default="none", help="Mark sung lines in the .srt of a song with music notes or <i> tags")
     g.add_argument("--quiet", action="store_true", help="Hide progress bars; keep warnings and errors")
     p.add_help_flag(g)
     return p

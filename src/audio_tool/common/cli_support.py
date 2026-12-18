@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Sequence
 from typing import NoReturn
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
@@ -17,10 +18,18 @@ class UsageError(Exception):
 
 
 class ToolParser(argparse.ArgumentParser):
-    """A parser whose options live in titled groups and whose errors are UsageErrors."""
+    """A parser whose options live in titled groups, whose errors are UsageErrors and whose help is boxed."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, examples: Sequence[str] = (), **kwargs):
         super().__init__(*args, add_help=False, allow_abbrev=False, **kwargs)
+        self.examples = list(examples)
+
+    def print_help(self, file=None) -> None:
+        from rich.console import Console
+
+        from audio_tool.common.help import render_tool_help
+
+        render_tool_help(self, self.examples, Console(file=file or sys.stdout))
 
     def error(self, message: str) -> NoReturn:  # argparse would exit; main() returns 2 instead
         raise UsageError(f"{message} (try '{self.prog} --help')")

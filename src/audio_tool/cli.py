@@ -17,7 +17,6 @@ from audio_tool.common.cli_support import (
     EXIT_INTERRUPTED,
     EXIT_OK,
     EXIT_USAGE,
-    OUTPUT,
     ToolParser,
     UsageError,
     eprint,
@@ -78,7 +77,7 @@ def _run_tool(tool: Tool, argv: list[str]) -> int:
 
 def _setup_parser() -> ToolParser:
     p = ToolParser(prog="audio-tool setup", description=f"{_SETUP[1]}.")
-    g = p.add_argument_group(OUTPUT)
+    g = p.add_argument_group("Options")
     g.add_argument("--verify", action="store_true", help="Re-check the downloaded files; download nothing")
     p.add_help_flag(g)
     return p
@@ -155,9 +154,11 @@ def _setup(args: argparse.Namespace) -> int:
 
 
 def _print_help() -> None:
-    print(f"audio-tool {__version__}\nUsage: audio-tool <tool> <files...> [flags]\n")
-    for name, summary in [(t.name, t.summary) for t in TOOLS] + [_SETUP]:
-        print(f"  {name:12}{summary}")
+    from rich.console import Console
+
+    from audio_tool.common.help import render_main_help
+
+    render_main_help([(t.name, t.summary) for t in TOOLS] + [_SETUP], __version__, Console())
 
 
 def main(argv: list[str] | None = None) -> int:
