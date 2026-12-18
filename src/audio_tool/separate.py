@@ -14,8 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from kanagul import gpu, model_store
-from kanagul.config import DEMUCS_SEED
+from audio_tool import gpu, model_store
+from audio_tool.config import DEMUCS_SEED
 
 HTDEMUCS = "htdemucs"
 _CHECKPOINT = next(iter(model_store.MANIFESTS[HTDEMUCS].files))

@@ -1,9 +1,9 @@
 import json
 
-from kanagul.config import MATCH_MARGIN, MATCH_NATIVE_SIM
-from kanagul.match_translation import match_published, split_published
-from kanagul.models import Caption, FlagReason, TrackKind
-from kanagul.ollama_client import OllamaUnavailable
+from audio_tool.config import MATCH_MARGIN, MATCH_NATIVE_SIM
+from audio_tool.match_translation import match_published, split_published
+from audio_tool.models import Caption, FlagReason, TrackKind
+from audio_tool.ollama_client import OllamaUnavailable
 
 
 class FakeClient:
@@ -164,7 +164,7 @@ def test_split_published_english_only_and_native_after():
 
 
 def test_read_published_uses_bilingual_pairs_and_plain_files(tmp_path):
-    from kanagul.match_translation import read_published
+    from audio_tool.match_translation import read_published
 
     bi = tmp_path / "bi.en.txt"
     bi.write_text("\ufeffこんにちは\r\nHello\r\n\r\n世界\r\nWorld\r\n", encoding="utf-8")

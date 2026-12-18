@@ -5,7 +5,7 @@ Revised Romanization table. Latin runs, spaces and punctuation are kept
 exactly as given.
 """
 
-from kanagul.romanize.korean_rules import is_syllable, pronounce
+from audio_tool.romanize.korean_rules import is_syllable, pronounce
 
 _INITIAL = {
     "ㄱ": "g", "ㄲ": "kk", "ㄴ": "n", "ㄷ": "d", "ㄸ": "tt", "ㄹ": "r", "ㅁ": "m",

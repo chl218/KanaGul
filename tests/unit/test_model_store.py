@@ -5,8 +5,8 @@ import sys
 import httpx
 import pytest
 
-from kanagul import gpu, model_store
-from kanagul.model_store import Manifest, ModelMissing
+from audio_tool import gpu, model_store
+from audio_tool.model_store import Manifest, ModelMissing
 
 
 def sha(data: bytes) -> str:
@@ -15,7 +15,7 @@ def sha(data: bytes) -> str:
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("KANAGUL_HOME", str(tmp_path))
+    monkeypatch.setenv("AUDIO_TOOL_HOME", str(tmp_path))
     return tmp_path
 
 
@@ -52,7 +52,7 @@ def test_verify_reports_missing_file(home, monkeypatch):
 
 def test_ensure_present_missing_says_run_setup(home, monkeypatch):
     fake(monkeypatch)
-    with pytest.raises(ModelMissing, match="kanagul setup"):
+    with pytest.raises(ModelMissing, match="audio-tool setup"):
         model_store.ensure_present("fake")
 
 

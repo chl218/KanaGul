@@ -20,6 +20,62 @@ wheels = [
 ]
 
 [[package]]
+name = "audio-tool"
+version = "0.2.0"
+source = { editable = "." }
+dependencies = [
+    { name = "cutlet" },
+    { name = "demucs", version = "4.0.1", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "demucs", version = "4.1.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "faster-whisper" },
+    { name = "fugashi" },
+    { name = "httpx" },
+    { name = "huggingface-hub" },
+    { name = "numpy" },
+    { name = "opencc" },
+    { name = "pycantonese" },
+    { name = "pypinyin" },
+    { name = "rich" },
+    { name = "soundfile" },
+    { name = "stable-ts" },
+    { name = "torch" },
+    { name = "torchaudio" },
+    { name = "unidic-lite" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pip-audit" },
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cutlet", specifier = ">=0.5.2" },
+    { name = "demucs", specifier = ">=4.0.1" },
+    { name = "faster-whisper", specifier = ">=1.2.1" },
+    { name = "fugashi", specifier = ">=1.5.2" },
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "huggingface-hub", specifier = ">=2.7.0" },
+    { name = "numpy", specifier = ">=2.5.5" },
+    { name = "opencc", specifier = ">=1.4.2" },
+    { name = "pycantonese", specifier = ">=5.0.0" },
+    { name = "pypinyin", specifier = ">=0.55.0" },
+    { name = "rich", specifier = ">=15.0.0" },
+    { name = "soundfile", specifier = ">=0.14.0" },
+    { name = "stable-ts", specifier = ">=2.19.1" },
+    { name = "torch", specifier = ">=2.13.0,<2.14", index = "https://download.pytorch.org/whl/cu126" },
+    { name = "torchaudio", specifier = ">=2.11.0", index = "https://download.pytorch.org/whl/cu126" },
+    { name = "unidic-lite", specifier = ">=1.0.8" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pip-audit" },
+    { name = "pytest" },
+]
+
+[[package]]
 name = "av"
 version = "19.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -748,62 +804,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/1d/c6/5c2aea2b11ead1680bb5b17c996def31f8ccade471cada37cdb93855e06f/julius-0.2.8.tar.gz", hash = "sha256:d691e651200930affea4f6c849c26e95fec846087281ae3d1a7757eac90253d5", size = 48081, upload-time = "2026-06-03T16:05:34.52Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/86/43/efdb0bcb07c47826fa55857cec0deb743f74cd83b6ba5ec9e413505a72e6/julius-0.2.8-py3-none-any.whl", hash = "sha256:6891235cbc355e629d839f87489bff8ca46e57a0e7cc35abb909c7a2aa538c25", size = 21819, upload-time = "2026-06-03T16:05:33.443Z" },
-]
-
-[[package]]
-name = "kanagul"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "cutlet" },
-    { name = "demucs", version = "4.0.1", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
-    { name = "demucs", version = "4.1.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
-    { name = "faster-whisper" },
-    { name = "fugashi" },
-    { name = "httpx" },
-    { name = "huggingface-hub" },
-    { name = "numpy" },
-    { name = "opencc" },
-    { name = "pycantonese" },
-    { name = "pypinyin" },
-    { name = "rich" },
-    { name = "soundfile" },
-    { name = "stable-ts" },
-    { name = "torch" },
-    { name = "torchaudio" },
-    { name = "unidic-lite" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pip-audit" },
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "cutlet", specifier = ">=0.5.2" },
-    { name = "demucs", specifier = ">=4.0.1" },
-    { name = "faster-whisper", specifier = ">=1.2.1" },
-    { name = "fugashi", specifier = ">=1.5.2" },
-    { name = "httpx", specifier = ">=0.29.0" },
-    { name = "huggingface-hub", specifier = ">=2.7.0" },
-    { name = "numpy", specifier = ">=2.5.5" },
-    { name = "opencc", specifier = ">=1.4.2" },
-    { name = "pycantonese", specifier = ">=5.0.0" },
-    { name = "pypinyin", specifier = ">=0.55.0" },
-    { name = "rich", specifier = ">=15.0.0" },
-    { name = "soundfile", specifier = ">=0.14.0" },
-    { name = "stable-ts", specifier = ">=2.19.1" },
-    { name = "torch", specifier = ">=2.13.0,<2.14", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "torchaudio", specifier = ">=2.11.0", index = "https://download.pytorch.org/whl/cu126" },
-    { name = "unidic-lite", specifier = ">=1.0.8" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pip-audit" },
-    { name = "pytest" },
 ]
 
 [[package]]

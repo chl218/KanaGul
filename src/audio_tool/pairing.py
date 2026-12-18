@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from kanagul.transcribe import normalize_for_match
+from audio_tool.transcribe import normalize_for_match
 
 MAX_SPAN = 4
 

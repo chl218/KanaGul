@@ -1,4 +1,4 @@
-from kanagul.romanize.chinese import cantonese, pinyin, to_traditional
+from audio_tool.romanize.chinese import cantonese, pinyin, to_traditional
 
 
 def test_to_traditional():
@@ -29,7 +29,7 @@ def test_cantonese_latin_and_punctuation_pass_through():
 
 
 def test_yale_syllabic_ng_and_m_tone_marks_sit_on_the_first_letter():
-    from kanagul.romanize.chinese import _yale
+    from audio_tool.romanize.chinese import _yale
 
     expected = {
         "ng1": "n\u0304g", "ng2": "n\u0301g", "ng3": "ng", "ng4": "n\u0300gh", "ng5": "n\u0301gh", "ng6": "ngh",
@@ -57,7 +57,7 @@ def test_import_loads_no_chinese_library_for_other_languages():
     import sys
 
     code = (
-        "import sys; from kanagul.romanize import romanize; romanize('hello','en','yale');"
+        "import sys; from audio_tool.romanize import romanize; romanize('hello','en','yale');"
         "bad=[m for m in ('pypinyin','pycantonese','opencc') if m in sys.modules]; print(bad)"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)

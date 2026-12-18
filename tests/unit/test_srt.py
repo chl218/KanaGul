@@ -1,5 +1,5 @@
-from kanagul.models import Caption
-from kanagul.srt import format_timestamp, parse_srt, render_srt, write_srt
+from audio_tool.models import Caption
+from audio_tool.srt import format_timestamp, parse_srt, render_srt, write_srt
 
 
 def test_format_timestamp():
@@ -32,7 +32,7 @@ def test_write_srt_offset_applies_at_write_time(tmp_path):
 
 
 def test_parse_timeline_start():
-    from kanagul.srt import parse_timeline_start
+    from audio_tool.srt import parse_timeline_start
 
     assert parse_timeline_start("01:00:00") == 3600.0
     assert parse_timeline_start("0") == 0.0
@@ -53,7 +53,7 @@ def test_parse_srt_round_trips_render_srt():
 
 
 def test_apply_lyric_marks():
-    from kanagul.srt import apply_lyric_marks
+    from audio_tool.srt import apply_lyric_marks
 
     caps = [Caption(0, 1, "One"), Caption(1, 2, "Two\nlines")]
     assert apply_lyric_marks(caps, "none") == caps

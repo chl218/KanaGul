@@ -3,7 +3,7 @@ from subprocess import CompletedProcess
 
 import pytest
 
-from kanagul.audio import MediaError, extract_audio, probe_duration
+from audio_tool.audio import MediaError, extract_audio, probe_duration
 
 
 def test_extract_audio_passes_path_as_single_arg(monkeypatch, tmp_path):

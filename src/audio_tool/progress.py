@@ -24,7 +24,7 @@ from rich.table import Table
 from rich.text import Text
 
 if TYPE_CHECKING:
-    from kanagul.pipeline import FileResult
+    from audio_tool.pipeline import FileResult
 
 _LABELS = {
     "prepare": "read inputs",

@@ -4,7 +4,7 @@ from typing import Protocol
 
 import httpx
 
-from kanagul.config import DEFAULT_OLLAMA_URL
+from audio_tool.config import DEFAULT_OLLAMA_URL
 
 
 class OllamaUnavailable(Exception):

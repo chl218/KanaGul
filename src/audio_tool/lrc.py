@@ -3,9 +3,9 @@
 import re
 from dataclasses import dataclass, field
 
-from kanagul.config import LRC_BREAK_MERGE_S, MAX_CAPTION_MUSIC_S, MIN_CAPTION_S
-from kanagul.models import Flag, FlagReason, TrackKind
-from kanagul.scripts import is_latin_only
+from audio_tool.config import LRC_BREAK_MERGE_S, MAX_CAPTION_MUSIC_S, MIN_CAPTION_S
+from audio_tool.models import Flag, FlagReason, TrackKind
+from audio_tool.scripts import is_latin_only
 
 _TS = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _LEADING_TS = re.compile(r"^(?:\[(?:\d{1,3}):(?:\d{2})(?:[.:](?:\d{1,3}))?\])+")

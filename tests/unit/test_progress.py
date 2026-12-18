@@ -1,8 +1,8 @@
 from pathlib import Path
 
-from kanagul.models import TrackKind
-from kanagul.pipeline import FileResult
-from kanagul.progress import Ui
+from audio_tool.models import TrackKind
+from audio_tool.pipeline import FileResult
+from audio_tool.progress import Ui
 
 
 def _result(name, status="ok", message=""):
@@ -125,7 +125,7 @@ def test_summary_survives_a_cp1252_stdout(monkeypatch):
     import io
     import sys
 
-    from kanagul import cli
+    from audio_tool import cli
 
     raw = io.BytesIO()
     stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict", newline="")

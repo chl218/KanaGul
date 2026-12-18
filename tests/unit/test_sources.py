@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from kanagul.models import FlagReason, TrackKind
-from kanagul.sources import (
+from audio_tool.models import FlagReason, TrackKind
+from audio_tool.sources import (
     InputError,
     TextFileError,
     expand_inputs,

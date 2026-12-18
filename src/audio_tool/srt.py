@@ -4,7 +4,7 @@ import math
 import re
 from pathlib import Path
 
-from kanagul.models import Caption
+from audio_tool.models import Caption
 
 
 def format_timestamp(seconds: float) -> str:
@@ -58,7 +58,7 @@ def parse_timeline_start(text: str) -> float:
     if value == "0":
         return 0.0
     if re.fullmatch(r"\d{1,2}:\d{2}:\d{2}[:;]\d{2}", value):
-        raise ValueError(f"'{text}' has a frame count and kanagul does not know the frame rate; give seconds, as HH:MM:SS or HH:MM:SS.mmm")
+        raise ValueError(f"'{text}' has a frame count and audio-tool does not know the frame rate; give seconds, as HH:MM:SS or HH:MM:SS.mmm")
     m = _TIMELINE_START.fullmatch(value)
     if m is None:
         raise ValueError(f"'{text}' is not HH:MM:SS, HH:MM:SS.mmm or 0")

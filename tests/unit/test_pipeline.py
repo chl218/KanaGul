@@ -4,12 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from kanagul.audio import MediaError
-from kanagul.config import LEAD_S, LINGER_S, MAX_CAPTION_MUSIC_S, PHASED_MODEL_BYTES
-from kanagul.models import Word, TrackKind
-from kanagul.ollama_client import OllamaUnavailable
-from kanagul.pipeline import Engines, RunOptions, existing_outputs, needs_phased, run
-from kanagul.transcribe import AlignedLine, Transcript
+from audio_tool.audio import MediaError
+from audio_tool.config import LEAD_S, LINGER_S, MAX_CAPTION_MUSIC_S, PHASED_MODEL_BYTES
+from audio_tool.models import Word, TrackKind
+from audio_tool.ollama_client import OllamaUnavailable
+from audio_tool.pipeline import Engines, RunOptions, existing_outputs, needs_phased, run
+from audio_tool.transcribe import AlignedLine, Transcript
 
 JA_WORDS = [
     Word(0.0, 1.0, "こんにちは", 0.9),
@@ -527,7 +527,7 @@ def test_music_job_transcribes_without_previous_text_conditioning(tmp_path):
 
 
 def test_low_confidence_threshold_depends_on_the_mode(tmp_path):
-    from kanagul.config import LOW_CONF_LOGPROB, LOW_CONF_LOGPROB_MUSIC
+    from audio_tool.config import LOW_CONF_LOGPROB, LOW_CONF_LOGPROB_MUSIC
 
     tr = FakeTranscriber([])
     Rig(transcriber=tr).run([media(tmp_path)], music=True)

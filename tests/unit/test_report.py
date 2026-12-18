@@ -1,5 +1,5 @@
-from kanagul.models import Caption, Flag, FlagReason, TrackKind
-from kanagul.report import write_report
+from audio_tool.models import Caption, Flag, FlagReason, TrackKind
+from audio_tool.report import write_report
 
 SOURCES = {TrackKind.NATIVE: "lrc", TrackKind.ROMAN: "generated", TrackKind.EN: "generated"}
 
@@ -19,7 +19,7 @@ def test_report_format(tmp_path):
     raw = (tmp_path / "r.txt").read_bytes()
     assert not raw.startswith(b"\xef\xbb\xbf") and b"\r" not in raw
     assert raw.decode("utf-8") == (
-        "kanagul report: song.mp3\n"
+        "audio-tool report: song.mp3\n"
         "Language: ja\n"
         "Sources: native=lrc, roman=generated, en=generated\n"
         "Models: translate=qwen3.5:9b\n"
@@ -66,7 +66,7 @@ def test_report_sorted_by_time_and_includes_detail(tmp_path):
         captions_by_track=caps,
     )
     assert (tmp_path / "r.txt").read_text("utf-8") == (
-        "kanagul report: s.mp3\n"
+        "audio-tool report: s.mp3\n"
         "Language: ja\n"
         "Sources: native=lrc, roman=generated, en=generated\n"
         "Models: translate=a, check=b\n"

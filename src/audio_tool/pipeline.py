@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
-from kanagul.config import (
+from audio_tool.config import (
     LOW_CONF_LOGPROB,
     LOW_CONF_LOGPROB_MUSIC,
     MAX_CAPTION_MUSIC_S,
@@ -32,23 +32,23 @@ from kanagul.config import (
     SPLIT_QUIET_S,
     SPLIT_WINDOW_S,
 )
-from kanagul.check import check_translations
-from kanagul.guard import apply_guard, lrc_silence_flags
-from kanagul.lrc import LrcLine, parse_lrc
-from kanagul.match_translation import match_published, read_published
-from kanagul.pairing import pair_by_native as _pair_by_native
-from kanagul.models import LANGS, Caption, Flag, FlagReason, Lang, TrackKind, track_suffixes
-from kanagul.ollama_client import ChatClient, OllamaUnavailable
-from kanagul.romanize import normalize_native, romanize
-from kanagul.scripts import detect_text_language
-from kanagul.segment import build_captions, group_words, native_limits, split_at_onsets, wrap_text
-from kanagul.sources import find_sibling_text, find_sidecars, read_lines, split_bilingual_txt, split_trilingual_txt
-from kanagul.sources import pair_published
-from kanagul.timing import apply_timing_rules
-from kanagul.srt import apply_lyric_marks, format_timestamp, write_srt
-from kanagul.report import write_report
-from kanagul.transcribe import AlignedLine, Transcript, fill_unplaced, normalize_for_match
-from kanagul.translate import reading_speed_flags, translate_captions
+from audio_tool.check import check_translations
+from audio_tool.guard import apply_guard, lrc_silence_flags
+from audio_tool.lrc import LrcLine, parse_lrc
+from audio_tool.match_translation import match_published, read_published
+from audio_tool.pairing import pair_by_native as _pair_by_native
+from audio_tool.models import LANGS, Caption, Flag, FlagReason, Lang, TrackKind, track_suffixes
+from audio_tool.ollama_client import ChatClient, OllamaUnavailable
+from audio_tool.romanize import normalize_native, romanize
+from audio_tool.scripts import detect_text_language
+from audio_tool.segment import build_captions, group_words, native_limits, split_at_onsets, wrap_text
+from audio_tool.sources import find_sibling_text, find_sidecars, read_lines, split_bilingual_txt, split_trilingual_txt
+from audio_tool.sources import pair_published
+from audio_tool.timing import apply_timing_rules
+from audio_tool.srt import apply_lyric_marks, format_timestamp, write_srt
+from audio_tool.report import write_report
+from audio_tool.transcribe import AlignedLine, Transcript, fill_unplaced, normalize_for_match
+from audio_tool.translate import reading_speed_flags, translate_captions
 
 Energy = Callable[[float, float], float]
 Status = Literal["ok", "skipped", "failed"]
@@ -473,7 +473,7 @@ def _stage_prepare(job: FileJob, rt: _Runtime) -> None:
 
 
 def _stage_audio(job: FileJob, rt: _Runtime) -> None:
-    job.tmp = tempfile.TemporaryDirectory(prefix="kanagul-")
+    job.tmp = tempfile.TemporaryDirectory(prefix="audio-tool-")
     root = Path(job.tmp.name)
     audio = rt.engines.audio
     job.wav16 = audio.extract_audio(job.media, root / "audio16.wav", 16000, 1)

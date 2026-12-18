@@ -3,7 +3,7 @@
 import unicodedata
 from typing import Literal
 
-from kanagul.config import (
+from audio_tool.config import (
     MAX_CAPTION_MUSIC_S,
     MAX_CAPTION_SPEECH_S,
     MAX_CHARS_CJK,
@@ -13,7 +13,7 @@ from kanagul.config import (
     SPLIT_MIN_HEAD_S,
     SPLIT_MIN_TAIL_S,
 )
-from kanagul.models import Caption, Lang, Word
+from audio_tool.models import Caption, Lang, Word
 
 PAUSE_BREAK_S = 0.6
 BREAK_PUNCT = ".,!?。、！？，"

@@ -1,7 +1,7 @@
 """Romanization dispatch: one entry point per language."""
 
-from kanagul.models import Lang
-from kanagul.scripts import has_han, has_hangul, has_kana
+from audio_tool.models import Lang
+from audio_tool.scripts import has_han, has_hangul, has_kana
 
 
 def _unknown_chars(romanized: str) -> list[str]:
@@ -19,22 +19,22 @@ def romanize(text: str, lang: Lang, cantonese_style: str) -> tuple[str, list[str
         case "en":
             return text, []
         case "ja":
-            from kanagul.romanize.japanese import romaji
+            from audio_tool.romanize.japanese import romaji
 
             out = romaji(text)
             return out, _unknown_chars(out)
         case "ko":
-            from kanagul.romanize.korean import romanize_korean
+            from audio_tool.romanize.korean import romanize_korean
 
             out = romanize_korean(text)
             return out, _unknown_chars(out)
         case "zh":
-            from kanagul.romanize.chinese import pinyin
+            from audio_tool.romanize.chinese import pinyin
 
             out = pinyin(text)
             return out, _unknown_chars(out)
         case "yue":
-            from kanagul.romanize.chinese import cantonese
+            from audio_tool.romanize.chinese import cantonese
 
             style = "jyutping" if cantonese_style == "jyutping" else "yale"
             return cantonese(text, style)
@@ -44,7 +44,7 @@ def romanize(text: str, lang: Lang, cantonese_style: str) -> tuple[str, list[str
 def normalize_native(text: str, lang: Lang) -> str:
     """Native-track text as written to the SRT (Chinese becomes Traditional)."""
     if lang in ("zh", "yue"):
-        from kanagul.romanize.chinese import to_traditional
+        from audio_tool.romanize.chinese import to_traditional
 
         return to_traditional(text, lang)
     return text

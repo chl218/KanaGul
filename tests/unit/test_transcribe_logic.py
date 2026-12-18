@@ -6,9 +6,9 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from kanagul.config import LOW_ALIGN_CONF, LOW_CONF_LOGPROB
-from kanagul.models import Word
-from kanagul.transcribe import (
+from audio_tool.config import LOW_ALIGN_CONF, LOW_CONF_LOGPROB
+from audio_tool.models import Word
+from audio_tool.transcribe import (
     AlignedLine,
     MonotonicProgress,
     detection_windows,
@@ -35,7 +35,7 @@ def _seg(start, end, words, text="", avg_logprob=-0.2):
 
 def test_import_is_cheap():
     code = (
-        "import sys, kanagul.transcribe; "
+        "import sys, audio_tool.transcribe; "
         "print(sorted(m for m in ('torch', 'faster_whisper', 'stable_whisper', 'ctranslate2')"
         " if m in sys.modules))"
     )
@@ -344,6 +344,6 @@ def test_low_conf_spans_takes_the_threshold_it_is_given():
 
 
 def test_song_threshold_is_tighter_than_speech():
-    from kanagul.config import LOW_CONF_LOGPROB_MUSIC
+    from audio_tool.config import LOW_CONF_LOGPROB_MUSIC
 
     assert LOW_CONF_LOGPROB < LOW_CONF_LOGPROB_MUSIC < 0

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import torch
 
-from kanagul.separate import VocalEnergy, blocks, load_demucs_safely
+from audio_tool.separate import VocalEnergy, blocks, load_demucs_safely
 
 RATE = 44100
 
@@ -33,7 +33,7 @@ def _sine(seconds: float, amp: float, rate: int = RATE):
 
 def test_import_is_cheap():
     code = (
-        "import sys, kanagul.separate; "
+        "import sys, audio_tool.separate; "
         "print(sorted(m for m in ('torch', 'demucs', 'torchaudio', 'soundfile') if m in sys.modules))"
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
@@ -146,7 +146,7 @@ def test_onsets_none_in_silence(tmp_path):
 
 
 def test_real_vocal_energy_is_callable_and_an_onset_source(tmp_path):
-    from kanagul.pipeline import OnsetSource
+    from audio_tool.pipeline import OnsetSource
 
     e = VocalEnergy(_wav(tmp_path / "v.wav", _bursts((0.5, 0.9), total=1.5)))
     assert e(0.4, 1.0) == e.db(0.4, 1.0)  # apply_guard and the split call the object itself
@@ -159,7 +159,7 @@ def _tiny_separator():
 
     from demucs.htdemucs import HTDemucs
 
-    from kanagul.separate import _BLOCK_S, VocalSeparator
+    from audio_tool.separate import _BLOCK_S, VocalSeparator
 
     torch.manual_seed(0)
     with warnings.catch_warnings():

@@ -1,4 +1,4 @@
-from kanagul.scripts import (
+from audio_tool.scripts import (
     CANTONESE_MARKERS,
     detect_text_language,
     has_han,

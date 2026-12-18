@@ -1,4 +1,4 @@
-from kanagul.romanize import normalize_native, romanize
+from audio_tool.romanize import normalize_native, romanize
 
 
 def test_dispatch_en_and_chinese():

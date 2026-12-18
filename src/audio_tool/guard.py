@@ -6,8 +6,8 @@ dBFS (a separate.VocalEnergy object, which is callable, in the pipeline; a stub 
 
 from collections.abc import Callable
 
-from kanagul.config import SILENCE_DB
-from kanagul.models import Caption, Flag, FlagReason, TrackKind
+from audio_tool.config import SILENCE_DB
+from audio_tool.models import Caption, Flag, FlagReason, TrackKind
 
 Energy = Callable[[float, float], float]
 

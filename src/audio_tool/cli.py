@@ -1,8 +1,8 @@
-"""Command line entry point: `kanagul <inputs...>` and `kanagul setup`.
+"""Command line entry point: `audio-tool <inputs...>` and `audio-tool setup`.
 
 Heavy imports (torch, faster-whisper, huggingface_hub) stay inside functions, so
-`kanagul --help` is fast. Runs force Hugging Face offline mode before any of them
-is imported; only `kanagul setup` (without --verify) may use the network.
+`audio-tool --help` is fast. Runs force Hugging Face offline mode before any of them
+is imported; only `audio-tool setup` (without --verify) may use the network.
 """
 
 from __future__ import annotations
@@ -17,15 +17,15 @@ from urllib.parse import urlparse
 
 import httpx
 
-from kanagul import __version__, model_store
-from kanagul.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, DEFAULT_OLLAMA_URL, DEFAULT_TIMELINE_START, DEFAULT_WHISPER
-from kanagul.ollama_client import OllamaUnavailable
-from kanagul.progress import Ui
-from kanagul.sources import InputError, expand_inputs, find_sidecars
-from kanagul.srt import parse_timeline_start
+from audio_tool import __version__, model_store
+from audio_tool.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, DEFAULT_OLLAMA_URL, DEFAULT_TIMELINE_START, DEFAULT_WHISPER
+from audio_tool.ollama_client import OllamaUnavailable
+from audio_tool.progress import Ui
+from audio_tool.sources import InputError, expand_inputs, find_sidecars
+from audio_tool.srt import parse_timeline_start
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
-_SETUP_HINT = "run 'kanagul setup'"
+_SETUP_HINT = "run 'audio-tool setup'"
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _WHISPER_MANIFEST_PREFIX = "whisper-"
 _WHISPER = "whisper-large-v3"
@@ -60,11 +60,11 @@ def _eprint(message: str) -> None:
 
 def _run_parser() -> argparse.ArgumentParser:
     p = _Parser(
-        prog="kanagul",
+        prog="audio-tool",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Offline subtitle maker: native, romanized and English SRT tracks from "
-        "songs and video audio. Run 'kanagul setup' once to download the models.",
-        epilog="kanagul setup [--verify]   download the Whisper and Demucs models and check\n"
+        "songs and video audio. Run 'audio-tool setup' once to download the models.",
+        epilog="audio-tool setup [--verify]   download the Whisper and Demucs models and check\n"
         "                               ffmpeg and Ollama (--verify re-checks the files instead)\n"
         "An input file or folder named setup is given as ./setup.",
     )
@@ -95,7 +95,7 @@ def _run_parser() -> argparse.ArgumentParser:
 
 
 def _setup_parser() -> argparse.ArgumentParser:
-    p = _Parser(prog="kanagul setup", description="Download the models and check ffmpeg and Ollama.")
+    p = _Parser(prog="audio-tool setup", description="Download the models and check ffmpeg and Ollama.")
     p.add_argument("--verify", action="store_true", help="re-check the SHA-256 of the downloaded files; download nothing")
     return p
 
@@ -119,7 +119,7 @@ def _model_present(name: str) -> bool:
 
 
 def _ollama_client(url: str):
-    from kanagul.ollama_client import OllamaClient
+    from audio_tool.ollama_client import OllamaClient
 
     return OllamaClient(base_url=url)
 
@@ -164,7 +164,7 @@ def _hinted(factory, failures: list[Exception]):
 
     A missing or corrupt model is remembered: later files re-raise the same error
     without hashing 3 GB again, and `failures` lets main() exit 2. The message
-    always tells the user to run `kanagul setup`.
+    always tells the user to run `audio-tool setup`.
     """
     remembered: list[Exception] = []
 
@@ -175,7 +175,7 @@ def _hinted(factory, failures: list[Exception]):
             return factory()
         except (model_store.ModelMissing, model_store.ModelCorrupt) as e:
             message = str(e)
-            if "kanagul setup" not in message:
+            if "audio-tool setup" not in message:
                 message = f"{message}. Repair the model files: {_SETUP_HINT}"
             error = type(e)(message)
             remembered.append(error)
@@ -187,25 +187,25 @@ def _hinted(factory, failures: list[Exception]):
 
 def _build_engines(ollama_url: str, failures: list[Exception] | None = None):
     failures = [] if failures is None else failures
-    from kanagul import audio
-    from kanagul.pipeline import Engines
+    from audio_tool import audio
+    from audio_tool.pipeline import Engines
 
     def transcriber():
-        from kanagul.transcribe import Transcriber
+        from audio_tool.transcribe import Transcriber
 
         return Transcriber()
 
     def separator():
-        from kanagul.separate import VocalSeparator
+        from audio_tool.separate import VocalSeparator
 
         return VocalSeparator()
 
     def energy(path: Path):
-        from kanagul.separate import VocalEnergy
+        from audio_tool.separate import VocalEnergy
 
         return VocalEnergy(path)  # callable as (start, end) -> dBFS, and has onsets()
 
-    from kanagul.ollama_client import OllamaClient
+    from audio_tool.ollama_client import OllamaClient
 
     return Engines(
         transcriber_factory=_hinted(transcriber, failures),
@@ -223,10 +223,10 @@ def _build_engines(ollama_url: str, failures: list[Exception] | None = None):
 def _run(argv: list[str]) -> int:
     args = _run_parser().parse_args(argv)
     if args.version:
-        print(f"kanagul {__version__}")
+        print(f"audio-tool {__version__}")
         return EXIT_OK
     if not args.inputs:
-        raise UsageError("no inputs given (try 'kanagul --help')")
+        raise UsageError("no inputs given (try 'audio-tool --help')")
     if f"{_WHISPER_MANIFEST_PREFIX}{args.whisper_model}" not in model_store.MANIFESTS:
         known = ", ".join(n[len(_WHISPER_MANIFEST_PREFIX):] for n in model_store.MANIFESTS if n.startswith(_WHISPER_MANIFEST_PREFIX))
         raise UsageError(f"unknown --whisper-model '{args.whisper_model}' (available: {known})")
@@ -268,7 +268,7 @@ def _run(argv: list[str]) -> int:
         _eprint(f"error: {problem}")
         return EXIT_USAGE
 
-    from kanagul import pipeline
+    from audio_tool import pipeline
 
     opts = pipeline.RunOptions(
         music=args.music,
@@ -383,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
             return _setup(_setup_parser().parse_args(argv[1:]))
         return _run(argv)
     except UsageError as e:
-        _eprint(f"kanagul: error: {e}")
+        _eprint(f"audio-tool: error: {e}")
         return EXIT_USAGE
     except KeyboardInterrupt:
         _eprint("interrupted")

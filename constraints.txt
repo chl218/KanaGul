@@ -30,17 +30,17 @@ cuda-pathfinder==1.10.0 ; python_full_version < '3.15' and sys_platform == 'linu
 cuda-toolkit==12.6.3 ; sys_platform == 'linux'
     # via torch
 cutlet==0.5.2
-    # via kanagul
+    # via audio-tool
 demucs==4.0.1 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
-    # via kanagul
+    # via audio-tool
 demucs==4.1.0 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
-    # via kanagul
+    # via audio-tool
 dora-search==0.1.13 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
     # via demucs
 einops==0.8.2
     # via demucs
 faster-whisper==1.2.1
-    # via kanagul
+    # via audio-tool
 filelock==4.6.1
     # via
     #   huggingface-hub
@@ -53,8 +53,8 @@ fsspec==2026.9.0
     #   torch
 fugashi==1.5.2
     # via
+    #   audio-tool
     #   cutlet
-    #   kanagul
 h11==0.16.0
     # via
     #   httpcore
@@ -66,16 +66,16 @@ httpcore==1.0.9
 httpcore2==2.18.1 ; sys_platform != 'emscripten'
     # via httpx2
 httpx==0.29.0
-    # via kanagul
+    # via audio-tool
 httpx2==2.18.1
     # via huggingface-hub
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
 huggingface-hub==2.7.0
     # via
+    #   audio-tool
     #   demucs
     #   faster-whisper
-    #   kanagul
     #   tokenizers
 idna==3.22
     # via
@@ -111,8 +111,8 @@ numba==0.68.1
     # via openai-whisper
 numpy==2.5.5
     # via
+    #   audio-tool
     #   ctranslate2
-    #   kanagul
     #   numba
     #   onnxruntime
     #   openai-whisper
@@ -165,7 +165,7 @@ onnxruntime==1.32.0
 openai-whisper==20250625
     # via stable-ts
 opencc==1.4.2
-    # via kanagul
+    # via audio-tool
 openunmix==1.3.0 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
     # via demucs
 packaging==26.4
@@ -175,13 +175,13 @@ packaging==26.4
 protobuf==7.37.0
     # via onnxruntime
 pycantonese==5.0.0
-    # via kanagul
+    # via audio-tool
 pycparser==3.12 ; implementation_name != 'PyPy'
     # via cffi
 pygments==2.21.0
     # via rich
 pypinyin==0.55.0
-    # via kanagul
+    # via audio-tool
 pyyaml==6.0.5
     # via
     #   ctranslate2
@@ -195,7 +195,7 @@ requests==2.34.2
 retrying==1.4.2 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
     # via dora-search
 rich==15.0.0
-    # via kanagul
+    # via audio-tool
 rustling==0.10.0
     # via pycantonese
 safetensors==0.8.0 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
@@ -203,11 +203,11 @@ safetensors==0.8.0 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
 setuptools==84.2.1
     # via torch
 soundfile==0.14.0
-    # via kanagul
+    # via audio-tool
 sphn==0.2.1 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
     # via demucs
 stable-ts==2.19.1
-    # via kanagul
+    # via audio-tool
 submitit==1.5.4 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
     # via dora-search
 sympy==1.14.0
@@ -218,17 +218,17 @@ tokenizers==0.23.3
     # via faster-whisper
 torch==2.13.0+cu126
     # via
+    #   audio-tool
     #   demucs
     #   dora-search
     #   julius
-    #   kanagul
     #   openai-whisper
     #   openunmix
     #   stable-ts
 torchaudio==2.11.0+cu126
     # via
+    #   audio-tool
     #   demucs
-    #   kanagul
     #   openunmix
     #   stable-ts
 tqdm==4.70.2
@@ -257,6 +257,6 @@ typing-extensions==4.16.0
     #   submitit
     #   torch
 unidic-lite==1.0.8
-    # via kanagul
+    # via audio-tool
 urllib3==2.8.1
     # via requests

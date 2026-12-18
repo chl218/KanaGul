@@ -1,12 +1,12 @@
 """Dev-only accuracy evaluation.
 
-This runner is not installed, but the code it drives, kanagul.evaluate, does ship in the
+This runner is not installed, but the code it drives, audio_tool.evaluate, does ship in the
 package (ruling, 2026-12-17), so this script and the tests share it. It is never run by
-the kanagul command.
+the audio-tool command.
 
 Usage: python scripts/evaluate.py [--samples samples] [--work DIR] [--song SUBSTRING ...] [--keep] [--published]
 
-Runs kanagul on each sample mp3 alone (song mode, --timeline-start 0) and scores the output SRTs
+Runs audio-tool on each sample mp3 alone (song mode, --timeline-start 0) and scores the output SRTs
 against the .lrc timeline and the .txt lyrics next to it. Prints numbers and timestamps only.
 With --published, the English lines of each sample's .txt alone are given as --translation (from a
 temporary file in the work folder, deleted after the run), and the share of captions that got the
@@ -28,8 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--published", action="store_true", help="give each sample's English lines as --translation and score the matching")
     args = ap.parse_args(argv)
 
-    from kanagul.evaluate import SONGS, format_result, meets_target, run_song
-    from kanagul.ollama_client import OllamaClient
+    from audio_tool.evaluate import SONGS, format_result, meets_target, run_song
+    from audio_tool.ollama_client import OllamaClient
 
     client = OllamaClient()
     results = []

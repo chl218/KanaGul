@@ -1,6 +1,6 @@
 """Pinned model manifest, download, verification and paths.
 
-Only `kanagul setup` may call download(); runs use ensure_present().
+Only `audio-tool setup` may call download(); runs use ensure_present().
 """
 
 import hashlib
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import httpx
 
-from kanagul import config
+from audio_tool import config
 
 
 class ModelMissing(Exception):
@@ -90,7 +90,7 @@ def verify(name: str) -> list[str]:
 
 def ensure_present(name: str) -> Path:
     if verify(name):
-        raise ModelMissing(f"Run 'kanagul setup' — {name} not found")
+        raise ModelMissing(f"Run 'audio-tool setup' — {name} not found")
     return model_path(name)
 
 

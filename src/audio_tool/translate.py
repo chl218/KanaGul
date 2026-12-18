@@ -12,10 +12,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
-from kanagul.config import MAX_CPS, STANZA_GAP_S, STANZA_MAX, TRANSLATE_BATCH, TRANSLATION_FAILED
-from kanagul.models import Caption, Flag, FlagReason, Lang, TrackKind
-from kanagul.ollama_client import ChatClient, OllamaUnavailable
-from kanagul.scripts import is_latin_only
+from audio_tool.config import MAX_CPS, STANZA_GAP_S, STANZA_MAX, TRANSLATE_BATCH, TRANSLATION_FAILED
+from audio_tool.models import Caption, Flag, FlagReason, Lang, TrackKind
+from audio_tool.ollama_client import ChatClient, OllamaUnavailable
+from audio_tool.scripts import is_latin_only
 
 _LANG_NAMES = {"en": "English", "ja": "Japanese", "ko": "Korean", "zh": "Chinese", "yue": "Cantonese"}
 _REFERENCE_LABEL = "Already translated, for continuity only — do not output these:"

@@ -1,9 +1,9 @@
-"""The per-song report: every caption kanagul is unsure of, for a reader of English only."""
+"""The per-song report: every caption audio-tool is unsure of, for a reader of English only."""
 
 from pathlib import Path
 
-from kanagul.models import Caption, Flag, FlagReason, Lang, TrackKind
-from kanagul.srt import format_timestamp
+from audio_tool.models import Caption, Flag, FlagReason, Lang, TrackKind
+from audio_tool.srt import format_timestamp
 
 _CHECK_REASONS = {
     FlagReason.CHECK_MISMATCH,
@@ -37,7 +37,7 @@ def write_report(
     srt_offset: str | None = None,
 ) -> None:
     lines = [
-        f"kanagul report: {media_name}",
+        f"audio-tool report: {media_name}",
         f"Language: {lang}",
         "Sources: " + ", ".join(f"{k.value}={sources[k]}" for k in TrackKind if k in sources),
         "Models: " + ", ".join(f"{k}={v}" for k, v in models.items()),

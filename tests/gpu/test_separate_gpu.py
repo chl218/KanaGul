@@ -37,8 +37,8 @@ def clip(tmp_path_factory):
 def test_load_real_checkpoint_weights_only():
     import warnings
 
-    from kanagul import model_store
-    from kanagul.separate import _CHECKPOINT, load_demucs_safely
+    from audio_tool import model_store
+    from audio_tool.separate import _CHECKPOINT, load_demucs_safely
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -49,7 +49,7 @@ def test_load_real_checkpoint_weights_only():
 def test_separate_vocals_and_free_vram(clip, tmp_path):
     import torch
 
-    from kanagul.separate import VocalEnergy, VocalSeparator
+    from audio_tool.separate import VocalEnergy, VocalSeparator
 
     torch.cuda.init()
     torch.cuda.synchronize()
@@ -97,7 +97,7 @@ def test_separate_vocals_and_free_vram(clip, tmp_path):
 
 
 def test_separator_rejects_wrong_rate(tmp_path):
-    from kanagul.separate import VocalSeparator
+    from audio_tool.separate import VocalSeparator
 
     wav = tmp_path / "16k.wav"
     subprocess.run(

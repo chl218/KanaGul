@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from kanagul import cli
-from kanagul.progress import Ui
+from audio_tool import cli
+from audio_tool.progress import Ui
 
 pytestmark = [pytest.mark.e2e, pytest.mark.gpu, pytest.mark.ollama]
 
@@ -41,7 +41,7 @@ def _need_samples() -> None:
 
 def _need_cuda() -> None:
     try:
-        from kanagul import gpu
+        from audio_tool import gpu
 
         gpu.ensure_cuda_dlls()
         import torch
@@ -229,7 +229,7 @@ def test_e2e_batch_folder(tmp_path, spy):
     assert cli.main([str(folder), "--music", "--quiet"]) == 0
     results = spy.instances[-1].results
     sources = {r.media.name: r.sources for r in results}
-    from kanagul.models import TrackKind
+    from audio_tool.models import TrackKind
 
     by_name = {name: s[TrackKind.NATIVE] for name, s in sources.items()}
     assert by_name == {f"{FIRST_LOVE}.mp3": "transcribed", f"{BLUE}.mp3": "transcribed"}

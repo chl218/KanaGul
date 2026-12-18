@@ -174,7 +174,7 @@ def validate_judge_reply(reply: str, expected: list[int]) -> dict[int, tuple[boo
 
 def _chat_with_retry(client, model: str, user: str) -> str:
     """Model loads can fail transiently right after another model is unloaded; wait and retry."""
-    from kanagul.ollama_client import OllamaUnavailable
+    from audio_tool.ollama_client import OllamaUnavailable
 
     for attempt in range(4):
         try:
@@ -216,11 +216,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, default=Path("samples/probe"))
     args = ap.parse_args(argv)
 
-    from kanagul.lrc import parse_lrc
-    from kanagul.models import Caption
-    from kanagul.ollama_client import OllamaClient
-    from kanagul.scripts import detect_text_language, is_latin_only
-    from kanagul.translate import translate_captions
+    from audio_tool.lrc import parse_lrc
+    from audio_tool.models import Caption
+    from audio_tool.ollama_client import OllamaClient
+    from audio_tool.scripts import detect_text_language, is_latin_only
+    from audio_tool.translate import translate_captions
 
     lrc = parse_lrc(args.lrc.read_text(encoding="utf-8"), None)
     captions = [Caption(ln.start, ln.end, ln.text) for ln in lrc.lines]
@@ -264,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         f"exact={counts['exact']} fuzzy={counts['fuzzy']} none={counts['none']} "
         f"english_lyric_skipped={skipped_english} units_judged={len(verdicts)} same={same_n} ({pct:.1f}%)"
     )
-    (args.out_dir / f"{stem}.kanagul-en.{tag}.txt").write_text("\n".join(ours_lines) + "\n", encoding="utf-8")
+    (args.out_dir / f"{stem}.audio-tool-en.{tag}.txt").write_text("\n".join(ours_lines) + "\n", encoding="utf-8")
     (args.out_dir / f"{stem}.judge.{tag}.txt").write_text(summary + "\n\n" + "\n".join(judge_lines) + "\n", encoding="utf-8")
     print(summary)
     return 0

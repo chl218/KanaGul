@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from kanagul import gpu, model_store
-from kanagul.config import LOW_ALIGN_CONF, LOW_CONF_LOGPROB, MAX_CAPTION_MUSIC_S
-from kanagul.models import LANGS, Lang, Word
+from audio_tool import gpu, model_store
+from audio_tool.config import LOW_ALIGN_CONF, LOW_CONF_LOGPROB, MAX_CAPTION_MUSIC_S
+from audio_tool.models import LANGS, Lang, Word
 
 WHISPER_MODEL = "whisper-large-v3"
 _SAMPLE_RATE = 16000

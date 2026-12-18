@@ -81,7 +81,7 @@ def test_pip_audit_is_clean(tmp_path):
     """Audit the locked dependency set. Sends package names and versions to the vulnerability database.
 
     `pip-audit --strict` on the environment errors on packages that are not on PyPI
-    (kanagul itself and the +cuXXX local versions of torch), so the locked set is exported
+    (audio-tool itself and the +cuXXX local versions of torch), so the locked set is exported
     without the project and with the local suffixes stripped (torch 2.13.0+cu126 is audited
     as 2.13.0). Nothing is ignored: every finding fails the test.
     """

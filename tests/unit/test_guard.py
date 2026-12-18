@@ -1,9 +1,9 @@
 import subprocess
 import sys
 
-from kanagul.config import SILENCE_DB
-from kanagul.guard import apply_guard, lrc_silence_flags
-from kanagul.models import Caption, FlagReason, TrackKind
+from audio_tool.config import SILENCE_DB
+from audio_tool.guard import apply_guard, lrc_silence_flags
+from audio_tool.models import Caption, FlagReason, TrackKind
 
 E = lambda quiet: (lambda s, e: -80.0 if any(a <= s < b for a, b in quiet) else -20.0)  # noqa: E731
 
@@ -13,7 +13,7 @@ def _const(db):
 
 
 def test_import_is_pure():
-    code = "import sys, kanagul.guard; print('torch' in sys.modules, 'numpy' in sys.modules)"
+    code = "import sys, audio_tool.guard; print('torch' in sys.modules, 'numpy' in sys.modules)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False False"
 

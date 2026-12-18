@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from kanagul.models import Word
+from audio_tool.models import Word
 from test_pipeline import FakeOllama, FakeTranscriber, Rig, media, texts
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "translate_requests.json"

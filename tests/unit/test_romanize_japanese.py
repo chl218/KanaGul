@@ -1,6 +1,6 @@
 import pytest
 
-from kanagul.romanize.japanese import romaji
+from audio_tool.romanize.japanese import romaji
 
 
 @pytest.mark.parametrize("src,expected", [
@@ -20,7 +20,7 @@ def test_romaji_keeps_latin_case_and_spaces_it_from_japanese():
 def test_romaji_needs_no_network(monkeypatch):
     import socket
 
-    from kanagul.romanize.japanese import _MacronCutlet
+    from audio_tool.romanize.japanese import _MacronCutlet
 
     def no_network(*args, **kwargs):
         raise AssertionError("network used")

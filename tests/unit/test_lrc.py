@@ -1,5 +1,5 @@
-from kanagul.lrc import parse_lrc
-from kanagul.models import FlagReason
+from audio_tool.lrc import parse_lrc
+from audio_tool.models import FlagReason
 
 
 def test_metadata_with_space_after_colon_is_ignored():

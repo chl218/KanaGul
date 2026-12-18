@@ -17,13 +17,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from kanagul.config import MATCH_MARGIN, MATCH_NATIVE_SIM
-from kanagul.models import Caption, Flag, FlagReason, Lang, TrackKind
-from kanagul.ollama_client import ChatClient, OllamaUnavailable
-from kanagul.scripts import is_latin_only
-from kanagul.sources import read_lines, split_bilingual_txt, split_trilingual_txt
-from kanagul.transcribe import normalize_for_match
-from kanagul.translate import plan_groups
+from audio_tool.config import MATCH_MARGIN, MATCH_NATIVE_SIM
+from audio_tool.models import Caption, Flag, FlagReason, Lang, TrackKind
+from audio_tool.ollama_client import ChatClient, OllamaUnavailable
+from audio_tool.scripts import is_latin_only
+from audio_tool.sources import read_lines, split_bilingual_txt, split_trilingual_txt
+from audio_tool.transcribe import normalize_for_match
+from audio_tool.translate import plan_groups
 
 _LANG_NAMES = {"en": "English", "ja": "Japanese", "ko": "Korean", "zh": "Chinese", "yue": "Cantonese"}
 _TEMPERATURE = 0.2

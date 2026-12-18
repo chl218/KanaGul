@@ -1,13 +1,13 @@
 import pytest
 
-from kanagul import model_store
+from audio_tool import model_store
 
 pytestmark = pytest.mark.network
 
 
 @pytest.mark.parametrize("name", ["htdemucs", "whisper-large-v3"])
 def test_download_into_temp_home_verifies(name, tmp_path, monkeypatch):
-    monkeypatch.setenv("KANAGUL_HOME", str(tmp_path))
+    monkeypatch.setenv("AUDIO_TOOL_HOME", str(tmp_path))
     path = model_store.download(name, None)
     assert path.is_relative_to(tmp_path)
     assert model_store.verify(name) == []

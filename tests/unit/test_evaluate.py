@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from kanagul import evaluate as ev
-from kanagul.models import Caption
-from kanagul.ollama_client import OllamaUnavailable
+from audio_tool import evaluate as ev
+from audio_tool.models import Caption
+from audio_tool.ollama_client import OllamaUnavailable
 
 
 def test_module_imports_nothing_heavy_at_top_level():
     src = open(ev.__file__, encoding="utf-8").read()
     head = src.split("\ndef ", 1)[0]
-    for heavy in ("torch", "stable_whisper", "faster_whisper", "opencc", "kanagul.cli"):
+    for heavy in ("torch", "stable_whisper", "faster_whisper", "opencc", "audio_tool.cli"):
         assert f"import {heavy}" not in head and f"from {heavy}" not in head, heavy
 
 
@@ -520,8 +520,8 @@ def _fake_samples(tmp_path):
 
 
 def _run(tmp_path, monkeypatch, keep, offset=0.0):
-    from kanagul import cli
-    from kanagul.srt import render_srt
+    from audio_tool import cli
+    from audio_tool.srt import render_srt
 
     def fake_main(argv):
         out = Path(argv[argv.index("--out") + 1])
@@ -613,14 +613,14 @@ def test_published_match_counts_captions_with_the_correct_reference_line():
 
 
 def test_published_counts_come_from_the_report_sources_line():
-    report = "kanagul report: x\nSources: native=transcribed, roman=generated, en=published (31/36 captions from p.en.txt)\n"
+    report = "audio-tool report: x\nSources: native=transcribed, roman=generated, en=published (31/36 captions from p.en.txt)\n"
     assert ev.published_counts(report) == (31, 5)
     assert ev.published_counts("Sources: native=transcribed, en=generated\n") == (0, 0)
 
 
 def test_run_song_published_passes_english_only_file_and_deletes_it(tmp_path, monkeypatch):
-    from kanagul import cli
-    from kanagul.srt import render_srt
+    from audio_tool import cli
+    from audio_tool.srt import render_srt
 
     seen = {}
 

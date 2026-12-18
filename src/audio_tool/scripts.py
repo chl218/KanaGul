@@ -1,6 +1,6 @@
 """Script detection (kana, Hangul, Han, Latin) and text language detection."""
 
-from kanagul.models import Lang
+from audio_tool.models import Lang
 
 CANTONESE_MARKERS = set("係唔嘅咗佢哋冇")
 

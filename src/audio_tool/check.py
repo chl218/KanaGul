@@ -11,9 +11,9 @@ import json
 from collections.abc import Callable
 from typing import Literal
 
-from kanagul.models import Caption, Flag, FlagReason, TrackKind
-from kanagul.ollama_client import ChatClient, OllamaUnavailable
-from kanagul.translate import plan_groups
+from audio_tool.models import Caption, Flag, FlagReason, TrackKind
+from audio_tool.ollama_client import ChatClient, OllamaUnavailable
+from audio_tool.translate import plan_groups
 
 _SYSTEM = "\n".join(
     [

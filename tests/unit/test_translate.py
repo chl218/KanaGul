@@ -1,9 +1,9 @@
 import json
 
-from kanagul.config import TRANSLATION_FAILED
-from kanagul.models import Caption, FlagReason, TrackKind
-from kanagul.ollama_client import OllamaUnavailable
-from kanagul.translate import format_english, plan_groups, reading_speed_flags, translate_captions, validate_reply
+from audio_tool.config import TRANSLATION_FAILED
+from audio_tool.models import Caption, FlagReason, TrackKind
+from audio_tool.ollama_client import OllamaUnavailable
+from audio_tool.translate import format_english, plan_groups, reading_speed_flags, translate_captions, validate_reply
 
 
 class FakeClient:

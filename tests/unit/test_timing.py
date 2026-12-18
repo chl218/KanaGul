@@ -1,8 +1,8 @@
 import pytest
 
-from kanagul.config import LEAD_S, MAX_EARLY_S, MIN_CAPTION_S, MIN_GAP_S
-from kanagul.models import Caption
-from kanagul.timing import apply_timing_rules
+from audio_tool.config import LEAD_S, MAX_EARLY_S, MIN_CAPTION_S, MIN_GAP_S
+from audio_tool.models import Caption
+from audio_tool.timing import apply_timing_rules
 
 
 def cap(s, e, t="x"):
@@ -107,7 +107,7 @@ def test_degenerate_exact_ends():
 
 
 def test_written_cue_may_pass_the_duration_cap_by_lead_and_linger():
-    from kanagul.config import LEAD_S, LINGER_S, MAX_CAPTION_MUSIC_S
+    from audio_tool.config import LEAD_S, LINGER_S, MAX_CAPTION_MUSIC_S
 
     [cue] = apply_timing_rules([Caption(10.0, 10.0 + MAX_CAPTION_MUSIC_S, "x")])
     assert cue.end - cue.start == pytest.approx(MAX_CAPTION_MUSIC_S + LEAD_S + LINGER_S)

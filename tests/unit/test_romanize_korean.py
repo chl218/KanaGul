@@ -1,6 +1,6 @@
 import pytest
 
-from kanagul.romanize.korean import romanize_korean
+from audio_tool.romanize.korean import romanize_korean
 
 
 @pytest.mark.parametrize("src,expected", [

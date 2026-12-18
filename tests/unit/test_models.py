@@ -1,4 +1,4 @@
-from kanagul.models import TrackKind, track_suffixes
+from audio_tool.models import TrackKind, track_suffixes
 
 
 def test_track_suffixes():

@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from kanagul.ollama_client import OllamaClient, OllamaUnavailable
+from audio_tool.ollama_client import OllamaClient, OllamaUnavailable
 
 
 def make_client(handler) -> OllamaClient:

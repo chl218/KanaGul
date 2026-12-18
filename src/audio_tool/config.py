@@ -1,4 +1,4 @@
-"""Constants shared by every kanagul module."""
+"""Constants shared by every audio-tool module."""
 
 import os
 from pathlib import Path
@@ -54,8 +54,8 @@ LOW_ALIGN_CONF = 0.5
 
 
 def models_dir() -> Path:
-    """Model cache folder: $KANAGUL_HOME/models, else ~/.cache/kanagul/models."""
-    home = os.environ.get("KANAGUL_HOME")
+    """Model cache folder: $AUDIO_TOOL_HOME/models, else ~/.cache/audio-tool/models."""
+    home = os.environ.get("AUDIO_TOOL_HOME")
     if home:
         return Path(home) / "models"
-    return Path.home() / ".cache" / "kanagul" / "models"
+    return Path.home() / ".cache" / "audio-tool" / "models"

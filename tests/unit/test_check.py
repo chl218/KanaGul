@@ -1,8 +1,8 @@
 import json
 
-from kanagul.models import Caption, FlagReason, TrackKind
-from kanagul.ollama_client import OllamaUnavailable
-from kanagul.check import check_translations
+from audio_tool.models import Caption, FlagReason, TrackKind
+from audio_tool.ollama_client import OllamaUnavailable
+from audio_tool.check import check_translations
 
 
 class FakeClient:

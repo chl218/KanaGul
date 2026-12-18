@@ -1,6 +1,6 @@
-from kanagul.config import MAX_CHARS_CJK, MAX_CHARS_LATIN, MAX_LINES_NATIVE
-from kanagul.models import Word
-from kanagul.segment import build_captions, group_words, native_limits, split_at_onsets, wrap_text
+from audio_tool.config import MAX_CHARS_CJK, MAX_CHARS_LATIN, MAX_LINES_NATIVE
+from audio_tool.models import Word
+from audio_tool.segment import build_captions, group_words, native_limits, split_at_onsets, wrap_text
 
 
 def w(t, s, e):

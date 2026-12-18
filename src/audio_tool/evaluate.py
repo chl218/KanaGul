@@ -1,4 +1,4 @@
-"""Accuracy evaluation: run kanagul on audio only, score the SRTs against reference timelines and lyrics.
+"""Accuracy evaluation: run audio-tool on audio only, score the SRTs against reference timelines and lyrics.
 
 Pure metric functions (onset, coverage, CER, translation, timing rules) plus `run_song`,
 which drives the CLI and the Ollama judge. Nothing heavy is imported at module level.
@@ -19,8 +19,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kanagul.config import MAX_CAPTION_MUSIC_S, MIN_CAPTION_S, MIN_GAP_S, TRANSLATION_FAILED
-from kanagul.models import Caption
+from audio_tool.config import MAX_CAPTION_MUSIC_S, MIN_CAPTION_S, MIN_GAP_S, TRANSLATION_FAILED
+from audio_tool.models import Caption
 
 ACCURACY_TARGET = 0.98  # onset, coverage and transcription
 # Onset window: a caption starts in-window when ref - 0.3 s <= start <= ref + 0.2 s. This is the test tolerance for
@@ -200,7 +200,7 @@ def levenshtein(a: Sequence, b: Sequence) -> int:
 
 
 def _normalize(text: str) -> str:
-    from kanagul.transcribe import normalize_for_match
+    from audio_tool.transcribe import normalize_for_match
 
     return normalize_for_match(text)
 
@@ -262,7 +262,7 @@ def align_lines(lrc_texts: Sequence[str], pub_keys: Sequence[str]) -> list[tuple
     line with the best difflib ratio of at least 0.7, preferring the next unused index (the one after the
     previous placement) when it is nearly as good; reuse is allowed, for repeated choruses.
     """
-    from kanagul.pairing import pair_by_native
+    from audio_tool.pairing import pair_by_native
 
     spans = list(pair_by_native(list(lrc_texts), list(pub_keys)).spans)
     keys = [_normalize(t) for t in lrc_texts]
@@ -666,7 +666,7 @@ def judge_with_ollama(
     unloads). Items a reply did not answer are re-asked in smaller batches (halves, down to one item), never
     by resending the same request; a single item gets one more try.
     """
-    from kanagul.ollama_client import OllamaUnavailable
+    from audio_tool.ollama_client import OllamaUnavailable
 
     stats = stats if stats is not None else JudgeStats()
 
@@ -870,10 +870,10 @@ class References:
 
 def load_references(samples: Path, stem: str, lang: str, ref_offset_s: float = 0.0) -> References | None:
     """Read the references; every .lrc time is shifted once by `ref_offset_s` (corrected = .lrc + offset)."""
-    from kanagul.lrc import parse_lrc
-    from kanagul.romanize import romanize
-    from kanagul.scripts import is_latin_only
-    from kanagul.sources import split_bilingual_txt, split_trilingual_txt
+    from audio_tool.lrc import parse_lrc
+    from audio_tool.romanize import romanize
+    from audio_tool.scripts import is_latin_only
+    from audio_tool.sources import split_bilingual_txt, split_trilingual_txt
 
     lrc_path, txt_path = samples / f"{stem}.lrc", samples / f"{stem}.txt"
     if not lrc_path.is_file() or not txt_path.is_file():
@@ -892,7 +892,7 @@ def load_references(samples: Path, stem: str, lang: str, ref_offset_s: float = 0
     if lang != "en" and all(is_latin_only(t) for t in texts):
         keys = [romanize(t, lang, "yale")[0] for t in native]
     if lang in ("zh", "yue"):
-        from kanagul.romanize.chinese import to_traditional
+        from audio_tool.romanize.chinese import to_traditional
 
         texts = [to_traditional(t, lang) for t in texts]
         keys = [to_traditional(t, lang) for t in keys]
@@ -908,7 +908,7 @@ def _native_texts(english: Sequence[Caption], native: Sequence[Caption]) -> list
 
 
 def _read_srt(path: Path) -> list[Caption]:
-    from kanagul.srt import parse_srt
+    from audio_tool.srt import parse_srt
 
     return parse_srt(path.read_text(encoding="utf-8")) if path.is_file() else []
 
@@ -923,12 +923,12 @@ def run_song(
     published: bool = False,
     judge_sleep: Callable[[float], None] = time.sleep,
 ) -> SongResult | None:
-    """Run kanagul on the mp3 alone (no sidecars), then score it. None if the mp3 or references are missing.
+    """Run audio-tool on the mp3 alone (no sidecars), then score it. None if the mp3 or references are missing.
 
     With `published`, the English lines of the sample's .txt alone (native and romanization lines removed)
     are written to a temporary file in the work folder and given as --translation; the file is always
     deleted after the run. The SRTs and report are deleted after scoring unless `keep`."""
-    from kanagul import cli
+    from audio_tool import cli
 
     mp3 = samples / f"{spec.stem}.mp3"
     refs = load_references(samples, spec.stem, spec.lang, spec.ref_offset_s)
@@ -967,7 +967,7 @@ def run_song(
     coverage = vocal_coverage(ref_spans, native)
     convert = None
     if spec.lang in ("zh", "yue"):
-        from kanagul.romanize.chinese import to_traditional
+        from audio_tool.romanize.chinese import to_traditional
 
         def convert(t: str, _l=spec.lang) -> str:
             return to_traditional(t, _l)
@@ -980,7 +980,7 @@ def run_song(
         reference, kind = refs.texts, "lrc"
     transcription = transcription_result(hyp, reference, (sum(sp is not None for sp in spans) / len(spans) if spans else 0.0), refs.native, kind, convert)
     units, unplaced = english_units(spans, ref_spans, refs.english, refs.native)
-    from kanagul.ollama_client import OllamaUnavailable
+    from audio_tool.ollama_client import OllamaUnavailable
 
     stats = JudgeStats()
     judge_down: list[str] = []

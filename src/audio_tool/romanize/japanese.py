@@ -20,7 +20,7 @@ import cutlet
 import jaconv
 from cutlet.cutlet import CHAR_HIRAGANA, CHAR_KATAKANA
 
-from kanagul.scripts import has_han, has_kana
+from audio_tool.scripts import has_han, has_kana
 
 _MACRON = {"a": "ā", "i": "ī", "u": "ū", "e": "ē", "o": "ō"}
 _O_ROW = set("おこごそぞとどのほぼぽもよろをょぉ")

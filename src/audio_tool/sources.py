@@ -9,8 +9,8 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from kanagul.models import Flag, FlagReason, TrackKind
-from kanagul.scripts import is_latin_only
+from audio_tool.models import Flag, FlagReason, TrackKind
+from audio_tool.scripts import is_latin_only
 
 MEDIA_EXTS = {
     ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma",

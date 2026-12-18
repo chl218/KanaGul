@@ -1,7 +1,7 @@
 [project]
-name = "kanagul"
-version = "0.1.0"
-description = "Offline CLI that makes SRT subtitle tracks from songs"
+name = "audio-tool"
+version = "0.2.0"
+description = "Offline audio tools: subtitles from songs and speech, and subtitle translation"
 readme = "README.md"
 authors = [
     { name = "chl218", email = "chaoli.cse@gmail.com" }
@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.scripts]
-kanagul = "kanagul.cli:main"
+audio-tool = "audio_tool.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.17,<0.14.0"]
@@ -46,6 +46,7 @@ explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-m 'not gpu and not ollama and not e2e and not network'"
 markers = [
     "gpu: needs CUDA and the models",

@@ -4,7 +4,7 @@ import re
 from functools import lru_cache
 from typing import Literal
 
-from kanagul.scripts import has_han
+from audio_tool.scripts import has_han
 
 # Open and close quotes stay distinct (as curly quotes) until spacing is fixed, then become ASCII.
 _PUNCT = str.maketrans({

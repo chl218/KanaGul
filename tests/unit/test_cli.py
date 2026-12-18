@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from kanagul import cli, model_store
-from kanagul.models import TrackKind
-from kanagul.ollama_client import OllamaUnavailable
-from kanagul.pipeline import FileResult
+from audio_tool import cli, model_store
+from audio_tool.models import TrackKind
+from audio_tool.ollama_client import OllamaUnavailable
+from audio_tool.pipeline import FileResult
 
 
 class FakeOllama:
@@ -38,7 +38,7 @@ def env(monkeypatch, tmp_path):
         state["runs"].append((inputs, opts, engines))
         return [_result(m, state["status"]) for m in inputs]
 
-    monkeypatch.setattr("kanagul.pipeline.run", fake_run)
+    monkeypatch.setattr("audio_tool.pipeline.run", fake_run)
     media = tmp_path / "song.mp3"
     media.write_bytes(b"x")
     state["media"] = media
@@ -71,7 +71,7 @@ def test_localhost_variants_do_not_warn(env, capsys, url):
 def test_missing_model_exit_2_says_run_setup(env, capsys):
     env["missing_models"].add("whisper-large-v3")
     assert cli.main([str(env["media"])]) == 2
-    assert "kanagul setup" in capsys.readouterr().err
+    assert "audio-tool setup" in capsys.readouterr().err
     assert env["runs"] == []
 
 
@@ -79,7 +79,7 @@ def test_demucs_needed_only_when_music_possible(env, tmp_path, capsys):
     env["missing_models"].add("htdemucs")
     assert cli.main([str(env["media"])]) == 0
     assert cli.main([str(env["media"]), "--music"]) == 2
-    assert "kanagul setup" in capsys.readouterr().err
+    assert "audio-tool setup" in capsys.readouterr().err
     (tmp_path / "song.lrc").write_text("[00:01.00]hi", encoding="utf-8")
     assert cli.main([str(env["media"])]) == 2  # a matching lyrics file implies music
 
@@ -262,7 +262,7 @@ def test_ctrl_c_exits_130(env, monkeypatch, capsys):
     def interrupted(*a, **k):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("kanagul.pipeline.run", interrupted)
+    monkeypatch.setattr("audio_tool.pipeline.run", interrupted)
     assert cli.main([str(env["media"])]) == 130
     assert "interrupted" in capsys.readouterr().err
 
@@ -276,13 +276,13 @@ def test_ollama_client_uses_url_and_real_sleep(env):
 
 
 def test_engine_factory_remembers_a_missing_model_and_does_not_rehash(monkeypatch):
-    import kanagul.transcribe as transcribe
+    import audio_tool.transcribe as transcribe
 
     calls = []
 
     def missing(*a, **k):
         calls.append(1)
-        raise model_store.ModelMissing("Run 'kanagul setup' \u2014 whisper-large-v3 not found")
+        raise model_store.ModelMissing("Run 'audio-tool setup' \u2014 whisper-large-v3 not found")
 
     monkeypatch.setattr(transcribe, "Transcriber", missing)
     failures = []
@@ -291,30 +291,30 @@ def test_engine_factory_remembers_a_missing_model_and_does_not_rehash(monkeypatc
         with pytest.raises(model_store.ModelMissing) as e:
             engines.transcriber_factory()
     assert len(calls) == 1
-    assert str(e.value).count("kanagul setup") == 1  # no doubled hint
+    assert str(e.value).count("audio-tool setup") == 1  # no doubled hint
     assert len(failures) == 1
 
 
 def test_engine_factory_hints_setup_for_corrupt_model(monkeypatch):
-    import kanagul.transcribe as transcribe
+    import audio_tool.transcribe as transcribe
 
     def corrupt(*a, **k):
         raise model_store.ModelCorrupt("whisper-large-v3: failed SHA-256 check: model.bin")
 
     monkeypatch.setattr(transcribe, "Transcriber", corrupt)
     engines = cli._build_engines("http://localhost:11434")
-    with pytest.raises(model_store.ModelCorrupt, match="kanagul setup"):
+    with pytest.raises(model_store.ModelCorrupt, match="audio-tool setup"):
         engines.transcriber_factory()
 
 
 def test_model_failure_during_run_exits_2(env, monkeypatch, capsys):
-    import kanagul.transcribe as transcribe
+    import audio_tool.transcribe as transcribe
 
     calls = []
 
     def missing(*a, **k):
         calls.append(1)
-        raise model_store.ModelMissing("Run 'kanagul setup' \u2014 whisper-large-v3 not found")
+        raise model_store.ModelMissing("Run 'audio-tool setup' \u2014 whisper-large-v3 not found")
 
     monkeypatch.setattr(transcribe, "Transcriber", missing)
 
@@ -327,14 +327,14 @@ def test_model_failure_during_run_exits_2(env, monkeypatch, capsys):
                 out.append(FileResult(m, "failed", None, {}, 0, 0, f"native: {e}"))
         return out
 
-    monkeypatch.setattr("kanagul.pipeline.run", run_two_files)
+    monkeypatch.setattr("audio_tool.pipeline.run", run_two_files)
     assert cli.main([str(env["media"])]) == 2
     assert len(calls) == 1
-    assert "kanagul setup" in capsys.readouterr().err
+    assert "audio-tool setup" in capsys.readouterr().err
 
 
 def test_presence_check_does_not_hash(monkeypatch, tmp_path):
-    monkeypatch.setenv("KANAGUL_HOME", str(tmp_path))
+    monkeypatch.setenv("AUDIO_TOOL_HOME", str(tmp_path))
     monkeypatch.setattr(model_store, "verify", lambda name: pytest.fail("must not hash"))
     assert cli._model_present("whisper-large-v3") is False
     folder = model_store.model_path("whisper-large-v3")
@@ -345,7 +345,7 @@ def test_presence_check_does_not_hash(monkeypatch, tmp_path):
 
 
 def test_importing_cli_does_not_import_torch():
-    code = "import sys, kanagul.cli; heavy = [m for m in ('torch', 'faster_whisper', 'huggingface_hub', 'stable_whisper') if m in sys.modules]; print(heavy); sys.exit(1 if heavy else 0)"
+    code = "import sys, audio_tool.cli; heavy = [m for m in ('torch', 'faster_whisper', 'huggingface_hub', 'stable_whisper') if m in sys.modules]; print(heavy); sys.exit(1 if heavy else 0)"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
 
@@ -361,7 +361,7 @@ def test_help_lists_options(capsys):
 
 
 def test_energy_factory_returns_a_callable_over_time_spans(monkeypatch):
-    import kanagul.separate as separate
+    import audio_tool.separate as separate
 
     class FakeEnergy:
         def __init__(self, path):

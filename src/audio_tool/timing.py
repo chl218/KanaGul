@@ -3,8 +3,8 @@
 Priority when they conflict: never late > gap > minimum duration > linger > lead.
 """
 
-from kanagul.config import LEAD_S, LINGER_S, MIN_CAPTION_S, MIN_GAP_S
-from kanagul.models import Caption
+from audio_tool.config import LEAD_S, LINGER_S, MIN_CAPTION_S, MIN_GAP_S
+from audio_tool.models import Caption
 
 _FRAME_S = 1 / 24  # the shortest cue worth keeping a gap for
 _TINY_S = 0.001  # duration given to a cue whose next cue starts at the same instant
