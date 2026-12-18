@@ -186,10 +186,11 @@ switch to a BOM then.
 
 ## Prerequisites
 
-On a fresh Windows machine, `uv tool install . -c constraints.txt` may need the
+On a fresh Windows machine, `uv tool install . -c constraints.txt` needs the
 [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-("Desktop development with C++"). The Japanese dependency `mojimoji` (pulled in by
-cutlet) ships only as source and is compiled during install.
+("Desktop development with C++"). The Japanese dependency `mojimoji` 0.0.13 (pulled in by
+cutlet) has pre-built wheels only for Python 3.7 to 3.12, and this project needs 3.13 or newer, so
+it is compiled from source during install.
 
 ## Romanization libraries
 
