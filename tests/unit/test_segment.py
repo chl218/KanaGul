@@ -179,3 +179,35 @@ def test_short_pieces_get_the_minimum_duration():
 def test_no_onsets_equals_build_captions():
     words = _six()
     assert split_at_onsets(_groups(words), [], "en") == build_captions(words, "en", "music")
+
+
+# Mixed English: a space wherever both sides of a join are Latin.
+
+
+def test_english_inside_japanese_keeps_its_spaces():
+    words = [w("愛し", 0, 0.3), w("てる", 0.3, 0.6), w(" I", 0.6, 0.8), w(" love", 0.8, 1.0), w(" you", 1.0, 1.2)]
+    assert build_captions(words, "ja", "speech")[0].text == "愛してるI love you"
+
+
+def test_english_inside_chinese_and_cantonese_keeps_its_spaces():
+    for lang in ("zh", "yue"):
+        words = [w(" I", 0, 0.2), w(" love", 0.2, 0.4), w(" you", 0.4, 0.6), w("我", 0.6, 0.8), w("愛", 0.8, 1.0)]
+        assert build_captions(words, lang, "speech")[0].text == "I love you我愛"
+
+
+def test_english_after_latin_punctuation_and_digits_keeps_spaces():
+    words = [w(" Oh,", 0, 0.2), w(" baby", 0.2, 0.4), w(" 2", 0.4, 0.6), w("大好き", 0.6, 0.8)]
+    assert build_captions(words, "ja", "speech")[0].text == "Oh, baby 2大好き"
+
+
+def test_join_without_latin_on_both_sides_adds_no_space():
+    words = [w("好き", 0, 0.2), w(" OK", 0.2, 0.4), w("。", 0.4, 0.5), w(" Yes", 0.5, 0.7)]
+    assert build_captions(words, "ja", "speech")[0].text == "好きOK。Yes"
+
+
+def test_unwrapped_captions_keep_the_line_as_one():
+    words = [w(t, i * 0.2, i * 0.2 + 0.2) for i, t in enumerate(["君が", "好き", " I", " love", " you", " so", " much"])]
+    assert build_captions(words, "ja", "speech")[0].text == "君が好きI love you\nso much"
+    assert build_captions(words, "ja", "speech", wrap=False)[0].text == "君が好きI love you so much"
+    groups = group_words(words, "ja", "music")
+    assert split_at_onsets(groups, [], "ja", "music", wrap=False)[0].text == "君が好きI love you so much"

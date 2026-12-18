@@ -1,5 +1,6 @@
 """Word -> caption segmentation and line wrapping."""
 
+import unicodedata
 from typing import Literal
 
 from kanagul.config import (
@@ -56,9 +57,31 @@ def wrap_text(text: str, max_chars: int, max_lines: int) -> str:
     return "\n".join(lines)
 
 
+_LATIN_TAIL_PUNCT = ",.!?;:'\")"
+
+
+def _is_latin(ch: str) -> bool:
+    """A Latin letter or an ASCII digit."""
+    if ch.isascii():
+        return ch.isalnum()
+    return ch.isalpha() and unicodedata.name(ch, "").startswith("LATIN")
+
+
+def join_pieces(parts: list[str], lang: Lang) -> str:
+    """Join words: with spaces for English and Korean; otherwise without, except that
+    a space stays wherever both sides of the join are Latin (mixed English)."""
+    if lang in ("en", "ko"):
+        return " ".join(parts)
+    out = ""
+    for part in parts:
+        if out and part and _is_latin(part[0]) and (_is_latin(out[-1]) or out[-1] in _LATIN_TAIL_PUNCT):
+            out += " "
+        out += part
+    return out
+
+
 def _join(words: list[Word], lang: Lang) -> str:
-    parts = [w.text.strip() for w in words if w.text.strip()]
-    return " ".join(parts) if lang in ("en", "ko") else "".join(parts)
+    return join_pieces([w.text.strip() for w in words if w.text.strip()], lang)
 
 
 def _fits(text: str, max_chars: int, max_lines: int) -> bool:
@@ -103,9 +126,11 @@ def group_words(words: list[Word], lang: Lang, mode: Literal["speech", "music"])
     return groups
 
 
-def _caption(group: list[Word], start: float, end: float, lang: Lang) -> Caption:
-    max_chars, max_lines = native_limits(lang)
-    return Caption(start, end, wrap_text(_join(group, lang), max_chars, max_lines))
+def _caption(group: list[Word], start: float, end: float, lang: Lang, wrap: bool = True) -> Caption:
+    text = _join(group, lang)
+    if wrap:
+        text = wrap_text(text, *native_limits(lang))
+    return Caption(start, end, text)
 
 
 def _raise_to_minimum(captions: list[Caption]) -> list[Caption]:
@@ -118,8 +143,11 @@ def _raise_to_minimum(captions: list[Caption]) -> list[Caption]:
     return captions
 
 
-def build_captions(words: list[Word], lang: Lang, mode: Literal["speech", "music"]) -> list[Caption]:
-    return split_at_onsets(group_words(words, lang, mode), [], lang, mode)
+def build_captions(
+    words: list[Word], lang: Lang, mode: Literal["speech", "music"], wrap: bool = True
+) -> list[Caption]:
+    """Captions from words. With wrap=False each caption's text stays one line."""
+    return split_at_onsets(group_words(words, lang, mode), [], lang, mode, wrap)
 
 
 def _cuts(group: list[Word], start: float, end: float, onsets: list[float]) -> list[tuple[int, float]]:
@@ -139,6 +167,7 @@ def split_at_onsets(
     onsets: list[float],
     lang: Lang,
     mode: Literal["speech", "music"] = "music",
+    wrap: bool = True,
 ) -> list[Caption]:
     """Captions from word groups, each cut where the voice comes back in after a quiet stretch.
 
@@ -147,7 +176,7 @@ def split_at_onsets(
     word whose start is nearest the onset, provided both pieces keep a word and the
     cuts stay strictly increasing. A new piece starts at the onset (Whisper's word
     starts run early), and the piece before it ends at its last word's end, capped
-    at the onset.
+    at the onset. With wrap=False each caption's text stays one line.
     """
     max_dur = MAX_CAPTION_MUSIC_S if mode == "music" else MAX_CAPTION_SPEECH_S
     captions: list[Caption] = []
@@ -164,5 +193,5 @@ def split_at_onsets(
                 piece_end = min(piece_end, cuts[n][1])
             else:
                 piece_end = min(piece_end, piece_starts[n] + max_dur)
-            captions.append(_caption(piece, piece_starts[n], piece_end, lang))
+            captions.append(_caption(piece, piece_starts[n], piece_end, lang, wrap))
     return _raise_to_minimum(captions)

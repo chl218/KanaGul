@@ -217,11 +217,6 @@ class _SwitchRetry:
             self._warm = None
 
 
-def _plain(text: str, lang: Lang) -> str:
-    """A wrapped native caption as one line (CJK wraps mid-text, so no space is added)."""
-    return (" " if lang in ("en", "ko") else "").join(text.split("\n"))
-
-
 def _place(lines: list[AlignedLine], duration: float) -> list[tuple[float, float]]:
     """Start/end per aligned line: at most MAX_CAPTION_MUSIC_S long (guessed lines can
     span tens of seconds), at least MIN_CAPTION_S where the next line allows, never
@@ -533,16 +528,20 @@ def _transcribed_captions(job: FileJob, rt: _Runtime) -> Lang:
     lang = transcript.lang
     if job.music and isinstance(job.energy, OnsetSource):
         onsets = job.energy.onsets(SPLIT_ONSET_DB, SPLIT_QUIET_S, SPLIT_WINDOW_S)
-        captions = split_at_onsets(group_words(transcript.words, lang, job.mode), onsets, lang, job.mode)
+        captions = split_at_onsets(
+            group_words(transcript.words, lang, job.mode), onsets, lang, job.mode, wrap=False
+        )
     else:
-        captions = build_captions(transcript.words, lang, job.mode)
+        captions = build_captions(transcript.words, lang, job.mode, wrap=False)
     if job.music and job.energy is not None:
         captions, guard_flags = apply_guard(captions, job.energy)
         job.flags += guard_flags
     for start, _end, text in transcript.low_conf:
         job.flags.append(Flag(start, TrackKind.NATIVE, FlagReason.LOW_CONFIDENCE_TRANSCRIPTION, text))
-    job.native = [Caption(c.start, c.end, normalize_native(c.text, lang)) for c in captions]
-    job.plain = [_plain(c.text, lang) for c in job.native]
+    # Captions arrive unwrapped, so romanization and translation get the line exactly as joined.
+    job.plain = [normalize_native(c.text, lang) for c in captions]
+    max_chars, max_lines = native_limits(lang)
+    job.native = [Caption(c.start, c.end, wrap_text(t, max_chars, max_lines)) for c, t in zip(captions, job.plain)]
     job.sources[TrackKind.NATIVE] = "transcribed"
     return lang
 

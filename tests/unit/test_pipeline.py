@@ -863,3 +863,31 @@ def test_song_mode_without_onset_source_does_not_split(tmp_path):
 def test_song_mode_with_no_energy_does_not_crash(tmp_path):
     res = _run_with_energy(tmp_path, None, music=True)
     assert res.captions == 1
+
+
+MIXED_WORDS = [
+    Word(0.0, 0.3, "君が", 0.9),
+    Word(0.3, 0.6, "好き", 0.9),
+    Word(0.6, 0.8, " I", 0.9),
+    Word(0.8, 1.0, " love", 0.9),
+    Word(1.0, 1.2, " you", 0.9),
+    Word(1.2, 1.4, " so", 0.9),
+    Word(1.4, 1.6, " much", 0.9),
+    Word(3.0, 3.3, " Hold", 0.9),
+    Word(3.3, 3.6, " me", 0.9),
+    Word(3.6, 3.9, " tight", 0.9),
+]
+
+
+def test_mixed_english_keeps_spaces_on_every_track(tmp_path):
+    m = media(tmp_path)
+    rig = Rig(transcriber=FakeTranscriber([], words=MIXED_WORDS))
+    [res] = rig.run([m], lang="ja")
+    assert res.status == "ok"
+    assert texts(tmp_path / "song.ja.srt") == ["君が好きI love you\nso much", "Hold me tight"]
+    roman = texts(tmp_path / "song.ja-romaji.srt")
+    assert roman[0].replace("\n", " ").endswith("I love you so much")
+    assert roman[1] == "Hold me tight"
+    en = texts(tmp_path / "song.ja-en.srt")
+    assert en[1] == "Hold me tight"  # all Latin: kept as sung, no LLM
+    assert "I love you so much" in rig.ollama.translate_calls[0]
