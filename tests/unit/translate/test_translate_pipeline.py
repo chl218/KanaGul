@@ -1,0 +1,302 @@
+import json
+import re
+
+import pytest
+
+from audio_tool.common.models import Caption, TrackKind
+from audio_tool.common.srt import parse_srt, render_srt
+from audio_tool.translate.ollama_client import OllamaUnavailable
+from audio_tool.translate.pipeline import TranslateOptions, run
+from fakes import FakeOllama, FakeUi, texts, timing_lines
+
+THREE = ("こんにちは", "さよなら", "こんにちは")
+LRC3 = "[00:00.00]こんにちは\n[00:10.00]さよなら\n[00:20.00]こんにちは\n"
+
+
+def srt(folder, lines=THREE, name="song.ja.srt", step=10.0):
+    p = folder / name
+    p.write_bytes(render_srt([Caption(i * step, i * step + 2.0, t) for i, t in enumerate(lines)]).encode("utf-8"))
+    return p
+
+
+class Rig:
+    def __init__(self, ollama=None):
+        self.ollama = ollama or FakeOllama()
+        self.ui = FakeUi()
+        self.sleeps = []
+
+    def run(self, inputs, **opts):
+        return run(inputs, TranslateOptions(**opts), self.ollama, self.ui, self.sleeps.append)
+
+    @property
+    def sent(self):
+        return "\n".join(self.ollama.translate_calls + self.ollama.match_calls + self.ollama.check_calls)
+
+
+def report(folder, name="song.translate-report.txt"):
+    return (folder / name).read_text("utf-8")
+
+
+# ------------------------------------------------------------------ plain translation
+
+
+def test_srt_is_translated_at_its_own_times(tmp_path):
+    src = srt(tmp_path, ("こんにちは", "世界", "さようなら"))
+    [res] = Rig().run([src])
+    assert (res.status, res.lang, res.captions) == ("ok", "ja", 3)
+    assert res.sources[TrackKind.EN] == "generated"
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", "T3"]
+    assert timing_lines(tmp_path / "song.ja-en.srt") == timing_lines(src)
+
+
+def test_lrc_and_txt_keep_their_format(tmp_path):
+    (tmp_path / "a.lrc").write_text(LRC3, "utf-8")
+    (tmp_path / "b.txt").write_text("猫がいる\n\n歩く\n", "utf-8")
+    assert [r.status for r in Rig().run([tmp_path / "a.lrc", tmp_path / "b.txt"])] == ["ok", "ok"]
+    assert (tmp_path / "a.ja-en.lrc").read_text("utf-8").startswith("[00:00.00]T1\n")
+    assert (tmp_path / "b.ja-en.txt").read_text("utf-8") == "T3\n\nT4\n"
+
+
+@pytest.mark.parametrize("published", [True, False])
+def test_captions_without_words_pass_through(tmp_path, published):
+    src = srt(tmp_path, ("こんにちは", "", "♪", "123", "世界"))
+    if published:
+        (tmp_path / "song.en.txt").write_text("Hello\nWorld\n", "utf-8")
+    rig = Rig()
+    [res] = rig.run([src], check=True)
+    got = [c.text for c in parse_srt((tmp_path / "song.ja-en.srt").read_text("utf-8"))]
+    assert len(got) == res.captions == 5 and got[1:4] == ["", "♪", "123"]
+    assert got[0] == ("Hello" if published else "T1")
+    assert "♪" not in rig.sent and "123" not in rig.sent
+    assert "not from the published" not in report(tmp_path)
+
+
+def test_out_of_order_captions_keep_order_and_times(tmp_path):
+    src = tmp_path / "song.ja.srt"
+    caps = [Caption(10.0, 14.0, "世界"), Caption(2.0, 3.0, "こんにちは"), Caption(12.0, 13.0, "愛")]
+    src.write_bytes(render_srt(caps).encode("utf-8"))
+    Rig().run([src], music=True)
+    assert timing_lines(tmp_path / "song.ja-en.srt") == timing_lines(src)
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", "T3"]
+
+
+def test_summary_says_song_or_speech(tmp_path):
+    src = srt(tmp_path)
+    assert Rig().run([src])[0].message == "as speech"
+    assert Rig().run([src], music=True, overwrite=True)[0].message == "as song"
+
+
+class _LongEnglishOllama(FakeOllama):
+    def chat_json(self, model, system, user, temperature=0.2, schema=None):
+        if '"translations"' in system:
+            ids = [int(m) for m in re.findall(r"^\[(\d+)\]", user, re.M)]
+            return json.dumps({"translations": [{"n": n, "en": "the rain keeps falling on us all."} for n in ids]})
+        return super().chat_json(model, system, user, temperature, schema)
+
+
+def test_english_is_formatted_and_reading_speed_flagged(tmp_path):
+    src = tmp_path / "song.ja.srt"
+    src.write_bytes(render_srt([Caption(0, 1, "こんにちは"), Caption(1, 6, "世界")]).encode("utf-8"))
+    Rig(_LongEnglishOllama()).run([src], music=True)
+    assert texts(tmp_path / "song.ja-en.srt") == ["The rain keeps falling on us all"] * 2
+    assert report(tmp_path).count("reading speed above 20 characters per second") == 1
+    assert "00:00:00,000  [en]  reading speed" in report(tmp_path)
+
+
+# ------------------------------------------------------------------ published English
+
+
+def test_published_by_count_for_lyrics(tmp_path):
+    (tmp_path / "song.lrc").write_text(LRC3, "utf-8")
+    (tmp_path / "song.en.txt").write_text("One\nTwo\nThree\n", "utf-8")
+    rig = Rig()
+    [res] = rig.run([srt(tmp_path)])
+    assert texts(tmp_path / "song.ja-en.srt") == ["One", "Two", "Three"]
+    assert res.sources[TrackKind.EN] == "published (3/3 captions from song.en.txt)"
+    assert rig.sent == ""
+
+
+def test_wrong_count_for_lyrics_is_ignored_with_warning(tmp_path):
+    (tmp_path / "song.lrc").write_text(LRC3, "utf-8")
+    (tmp_path / "song.en.txt").write_text("only one\n", "utf-8")
+    rig = Rig()
+    [res] = rig.run([srt(tmp_path)])
+    assert res.sources[TrackKind.EN] == "generated"
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", "T1"]
+    assert "published file ignored" in report(tmp_path)
+    assert any("song.en.txt" in w for w in rig.ui.warnings)
+
+
+def test_wrong_count_for_txt_lyrics_still_gets_a_report(tmp_path):
+    (tmp_path / "song.txt").write_text("猫がいる\n歩く\n", "utf-8")
+    (tmp_path / "song.en.txt").write_text("only one\n", "utf-8")
+    [res] = Rig().run([tmp_path / "song.txt"])
+    assert res.status == "ok", res.message
+    assert "whole file  [en]  published file ignored" in report(tmp_path, "song.txt.translate-report.txt")
+
+
+def test_partial_published_sends_only_the_rest(tmp_path):
+    (tmp_path / "song.lrc").write_text(LRC3, "utf-8")
+    (tmp_path / "song.txt").write_text("こんにちは\nHello\n", "utf-8")
+    rig = Rig()
+    rig.run([srt(tmp_path)])
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "T1", "Hello"]
+    assert "2 of 3 lines matched" in report(tmp_path)
+    assert "さよなら" in rig.sent and "こんにちは" not in rig.sent
+
+
+def test_partial_published_flags_only_the_rest(tmp_path):
+    (tmp_path / "song.lrc").write_text(LRC3, "utf-8")
+    (tmp_path / "song.txt").write_text("こんにちは\nHello\n", "utf-8")
+    Rig(FakeOllama(crash=OllamaUnavailable("down"))).run([srt(tmp_path)])
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "[translation failed]", "Hello"]
+    assert report(tmp_path).count("[en]  translation failed") == 1
+
+
+@pytest.mark.parametrize(
+    "lyrics, txt, english, matched",
+    [
+        (("こんに", "ちは", "さよ", "な", "ら"), "こんにちは\nHello there\n\nさよなら\nGoodbye now\n",
+         ["Hello there"] * 2 + ["Goodbye now"] * 3, "5 of 5 lines matched (0 exact, 5 fragments, 0 joined)"),
+        (("こんにちはさようなら", "ありがとう"), "こんにちは\nHello\n\nさようなら\nGoodbye\n\nありがとう\nThanks\n",
+         ["Hello Goodbye", "Thanks"], "2 of 2 lines matched (1 exact, 0 fragments, 1 joined)"),
+        (("こんに", "ちはさ"), "こんにちは\nHello\n\nさようなら\nGoodbye\n", ["T1", "T2"], "0 of 2 lines matched"),
+        (("こんにちは", "さよなら"),
+         "こんにちは\nkonnichiwa\nGood afternoon to you all friends\n\nさよなら\nsayonara\nGoodbye for now my dear friend\n",
+         ["Good afternoon to you all friends", "Goodbye for now my dear friend"], "2 of 2 lines matched"),
+    ],
+)  # fmt: skip
+def test_native_line_pairing(tmp_path, lyrics, txt, english, matched):
+    (tmp_path / "song.lrc").write_text("".join(f"[00:{i * 5:02d}.00]{t}\n" for i, t in enumerate(lyrics)), "utf-8")
+    (tmp_path / "song.txt").write_text(txt, "utf-8")
+    Rig().run([tmp_path / "song.lrc"])
+    got = [line[10:] for line in (tmp_path / "song.ja-en.lrc").read_text("utf-8").splitlines() if line[10:]]
+    assert got == english
+    assert matched in report(tmp_path, "song.lrc.translate-report.txt")
+
+
+def test_equal_counts_are_not_trusted_for_transcribed_songs(tmp_path):
+    (tmp_path / "song.en.txt").write_text("Hello\nWorld\nGoodbye\n", "utf-8")
+    rig = Rig()
+    [res] = rig.run([srt(tmp_path, ("こんにちは", "世界", "さようなら"))])
+    assert rig.ollama.translate_calls and len(rig.ollama.match_calls) == 1  # drafts first, then matching
+    assert res.sources[TrackKind.EN] == "published (3/3 captions from song.en.txt)"
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "World", "Goodbye"]
+    assert "en=published (3/3 captions from song.en.txt)" in report(tmp_path)
+
+
+def test_unmatched_caption_keeps_the_draft_is_flagged_and_checked(tmp_path):
+    en = tmp_path / "mine.txt"
+    en.write_text("Hello\nWorld\n", "utf-8")
+    rig = Rig()
+    rig.run([srt(tmp_path, ("こんにちは", "世界", "さようなら"))], translation=en, check=True)
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "World", "T3"]
+    assert "not from the published translation" in report(tmp_path)
+    [checked] = rig.ollama.check_calls
+    assert "さようなら" in checked and "世界" not in checked
+
+
+class _RetryingOllama(FakeOllama):
+    """Drops the first item of every first translation request, so each batch is retried."""
+
+    def chat_json(self, model, system, user, temperature=0.2, schema=None):
+        reply = super().chat_json(model, system, user, temperature, schema)
+        if '"translations"' in system and temperature == 0.2:
+            data = json.loads(reply)
+            data["translations"] = data["translations"][1:]
+            return json.dumps(data)
+        return reply
+
+
+def test_draft_flags_only_on_captions_without_file_english(tmp_path):
+    en = tmp_path / "mine.txt"
+    en.write_text("Hello\nWorld\n", "utf-8")
+    Rig(_RetryingOllama()).run([srt(tmp_path, ("こんにちは", "世界", "さようなら"))], translation=en)
+    assert "translation retried" not in report(tmp_path)  # only caption 1 was, and it shows the file's English
+
+
+# ------------------------------------------------------------------ check, Ollama and marks
+
+
+def test_check_runs_after_all_translations(tmp_path):
+    ollama = FakeOllama()
+    a, b = srt(tmp_path, ("猫",), "a.ja.srt"), srt(tmp_path, ("傘",), "b.ja.srt")
+    results = Rig(ollama).run([a, b], check=True)
+    assert [r.status for r in results] == ["ok", "ok"]
+    assert ollama.events == ["translate", "translate", "unload:qwen3.5:9b", "check", "check"]
+    assert "check=gpt-oss:20b" in report(tmp_path, "a.translate-report.txt")
+
+
+def test_ollama_500_after_a_model_load_is_retried(tmp_path):
+    rig = Rig(FakeOllama(fail_first=2))
+    rig.run([srt(tmp_path, ("猫",))])
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1"] and rig.sleeps == [2.0, 2.0]
+
+
+def test_ollama_retry_gives_up_after_three_tries(tmp_path):
+    rig = Rig(FakeOllama(fail_first=99))
+    [res] = rig.run([srt(tmp_path)])
+    assert res.status == "ok" and rig.ollama.attempts == 3
+    assert texts(tmp_path / "song.ja-en.srt") == ["[translation failed]"] * 3
+
+
+def test_lyric_marks_on_songs(tmp_path):
+    Rig().run([srt(tmp_path)], music=True, lyric_marks="italic")
+    assert all(t.startswith("<i>") and t.endswith("</i>") for t in texts(tmp_path / "song.ja-en.srt"))
+
+
+def test_lyric_marks_on_lrc_warn(tmp_path):
+    (tmp_path / "a.lrc").write_text(LRC3, "utf-8")
+    rig = Rig()
+    rig.run([tmp_path / "a.lrc"], lyric_marks="notes")
+    assert "\u266a" not in (tmp_path / "a.ja-en.lrc").read_text("utf-8")
+    assert len([w for w in rig.ui.warnings if "--lyric-marks" in w]) == 1
+
+
+# ------------------------------------------------------------------ files
+
+
+def test_english_input_is_skipped(tmp_path):
+    [res] = Rig(FakeOllama(forbid=True)).run([srt(tmp_path, ("Hello",), "song.en.srt")])
+    assert res.status == "skipped" and "English" in res.message
+
+
+def test_existing_output_is_skipped_without_overwrite(tmp_path):
+    src = srt(tmp_path)
+    (tmp_path / "song.ja-en.srt").write_text("mine", "utf-8")
+    [res] = Rig(FakeOllama(forbid=True)).run([src])
+    assert res.status == "skipped" and "--overwrite" in res.message
+    assert (tmp_path / "song.ja-en.srt").read_text("utf-8") == "mine"
+    assert Rig().run([src], overwrite=True)[0].status == "ok"
+
+
+def test_two_inputs_never_write_the_same_file(tmp_path):
+    a, b = srt(tmp_path, ("猫",), "song.ja.srt"), srt(tmp_path, ("傘をさす",), "song.srt")
+    results = Rig().run([a, b], overwrite=True)
+    assert [r.status for r in results] == ["ok", "failed"]
+    assert "song.ja-en.srt" in results[1].message
+
+
+def test_one_bad_file_does_not_stop_the_batch(tmp_path):
+    bad = tmp_path / "bad.srt"
+    bad.write_bytes("猫".encode("shift-jis"))
+    results = Rig().run([bad, srt(tmp_path)])
+    assert [r.status for r in results] == ["failed", "ok"]
+    assert "bad.srt: not UTF-8 text" in results[0].message
+
+
+def test_out_folder_is_created(tmp_path):
+    Rig().run([srt(tmp_path)], out=tmp_path / "subs")
+    assert (tmp_path / "subs" / "song.ja-en.srt").exists()
+    assert (tmp_path / "subs" / "song.translate-report.txt").exists()
+
+
+def test_report_contents(tmp_path):
+    Rig().run([srt(tmp_path)], music=True)
+    text = report(tmp_path)
+    assert text.startswith("audio-tool translate report: song.ja.srt\n")
+    assert "Read as a song." in text and "Times below are those in the input file." in text
+    assert "translate=qwen3.5:9b" in text
+    (tmp_path / "b.txt").write_text("猫がいる\n\n歩く\n", "utf-8")
+    Rig(FakeOllama(crash=OllamaUnavailable("down"))).run([tmp_path / "b.txt"])
+    assert "line 2  [en]  translation failed" in report(tmp_path, "b.txt.translate-report.txt")

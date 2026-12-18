@@ -61,6 +61,7 @@ class UiLike(Protocol):
 
 _LABELS = {
     "prepare": "read inputs",
+    "read": "read text",
     "audio": "extract audio",
     "separate": "separate vocals",
     "native": "transcribe / align",

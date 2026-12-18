@@ -50,7 +50,7 @@ class Document:
 
 
 @dataclass
-class _Lyrics:
+class Lyrics:
     captions: list[Caption]
     english: list[str | None] | None = None
     stanza_sizes: list[int] = field(default_factory=list)
@@ -60,14 +60,14 @@ class _Lyrics:
 # ------------------------------------------------------------------ reading
 
 
-def _read_lrc(path: Path) -> _Lyrics:
+def _read_lrc(path: Path) -> Lyrics:
     result = parse_lrc("\n".join(read_lines(path)), None)
     english = [line.translation for line in result.lines]
     captions = [Caption(line.start, line.end, line.text) for line in result.lines]
-    return _Lyrics(captions, english if any(english) else None, [], result.warnings)
+    return Lyrics(captions, english if any(english) else None, [], result.warnings)
 
 
-def _read_txt(path: Path) -> _Lyrics:
+def _read_txt(path: Path) -> Lyrics:
     """Lyric lines at positions 1, 2, ...: a blank line skips one, which makes a gap of STANZA_GAP_S."""
     english: list[str | None] | None = None
     lines_per_lyric = 1
@@ -85,14 +85,15 @@ def _read_txt(path: Path) -> _Lyrics:
             position += 1
             captions.append(Caption(position, position, next(texts)))
         position += 1
-    return _Lyrics(captions, english, sizes)
+    return Lyrics(captions, english, sizes)
 
 
-def _read_lyrics(path: Path) -> _Lyrics:
+def read_lyrics(path: Path) -> Lyrics:
+    """The lyric lines of a .lrc or .txt file, and any English lines it holds."""
     return _read_lrc(path) if path.suffix.lower() == ".lrc" else _read_txt(path)
 
 
-def _same_lines(captions: list[Caption], lyrics: _Lyrics, lang: Lang, may_stop_early: bool) -> bool:
+def _same_lines(captions: list[Caption], lyrics: Lyrics, lang: Lang, may_stop_early: bool) -> bool:
     """True if the captions are the lyrics' lines in order. Transcribe drops .lrc lines past
     the end of the audio, so an SRT made from one may stop early."""
     ours = [normalize_for_match(c.text) for c in captions]
@@ -113,7 +114,7 @@ def read_document(path: Path, *, lang: Lang | None, music: bool) -> Document:
         except ValueError as e:
             raise TextFileError(f"{path.name}: {e}") from e
     else:
-        lyrics = _read_lyrics(path)
+        lyrics = read_lyrics(path)
         captions = lyrics.captions
     if not captions:
         raise TextFileError(f"{path.name}: nothing to translate in it")
@@ -131,7 +132,7 @@ def read_document(path: Path, *, lang: Lang | None, music: bool) -> Document:
     beside = find_sidecars(base).lyrics
     if beside is not None:
         doc.music = True
-        theirs = _read_lyrics(beside)
+        theirs = read_lyrics(beside)
         if _same_lines(captions, theirs, lang, may_stop_early=beside.suffix.lower() == ".lrc"):
             doc.lyric_lines, doc.lyric_total = True, len(theirs.captions)
     return doc
@@ -185,4 +186,4 @@ def time_label(doc: Document) -> Callable[[float], str]:
     if doc.fmt != "txt":
         return format_timestamp
     numbers = {c.start: n for n, c in enumerate(doc.captions, start=1)}
-    return lambda position: f"line {numbers[position]}"
+    return lambda position: f"line {numbers[position]}" if position in numbers else "whole file"
