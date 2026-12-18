@@ -1,0 +1,49 @@
+# Installing and updating
+
+The commands are in the [README](../README.md#install). This page explains them.
+
+## Pinned versions
+
+`-c constraints.txt` is the supported install. `uv tool install` does not read `uv.lock`, so
+`constraints.txt`, which is exported from the lock, pins every dependency to the tested and audited
+versions. torch and torchaudio still come from the PyTorch cu126 index set in `pyproject.toml`.
+
+After changing `uv.lock`, export it again. A unit test fails while the two differ.
+
+```
+uv export --frozen --no-dev --no-emit-project --no-hashes --format requirements-txt -o constraints.txt
+```
+
+## C++ Build Tools
+
+A fresh Windows machine needs the
+[Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+("Desktop development with C++"). The Japanese dependency `mojimoji` 0.0.13 (pulled in by cutlet) has
+pre-built wheels only for Python 3.7 to 3.12, and this project needs 3.13 or newer, so it is compiled
+from source during install.
+
+## Setup
+
+`audio-tool setup` downloads the pinned Whisper and Demucs models, checks their SHA-256, and checks ffmpeg
+and Ollama. It downloads only what is missing, so run it again after an update. `decompose-song` has its
+own 84 MB vocals model.
+
+The models go into `%USERPROFILE%\.cache\audio-tool\models`, or into `models` inside the folder named by
+`AUDIO_TOOL_HOME`. `audio-tool setup --verify` checks the files again and downloads nothing.
+
+Keep ffmpeg updated (`winget upgrade Gyan.FFmpeg`); old builds mis-read some containers.
+
+## Upgrading from kanagul
+
+This project used to be one command called `kanagul`. Remove it, and move the models so that setup does
+not download 3 GB again (PowerShell):
+
+```
+uv tool uninstall kanagul
+New-Item -ItemType Directory -Force "$HOME\.cache\audio-tool"
+Move-Item "$HOME\.cache\kanagul\models" "$HOME\.cache\audio-tool\models"
+```
+
+`KANAGUL_HOME` is no longer read; use `AUDIO_TOOL_HOME`. `kanagul song.mp3` is now two commands,
+`audio-tool transcribe` and `audio-tool translate`. `--no-translate` is gone because `transcribe` never
+translates.
