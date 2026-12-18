@@ -1,7 +1,7 @@
 # decompose-song and decompose-video
 
 Date: 2026-12-18
-Status: draft, waiting for approval
+Status: approved 2026-12-18
 
 "My call" marks choices made by the author of this document rather than by the user.
 
