@@ -42,6 +42,7 @@ class FlagReason(StrEnum):
     STIFF_ENGLISH = "check: stiff or literal English"
     READING_SPEED = "reading speed above 20 characters per second"
     PUBLISHED_IGNORED = "published file ignored"
+    PUBLISHED_UNMATCHED = "not from the published translation"
     UNKNOWN_CHARACTERS = "unknown characters in romanization"
 
 
