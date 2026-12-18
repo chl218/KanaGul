@@ -213,7 +213,12 @@ def test_words_from_segments_flattens_and_strips():
         _seg(2, 3, [_w(2, 3, "world ", 0.8)]),
         _seg(3, 4, None),
     ]
-    assert words_from_segments(segs) == [Word(0, 1, "hello", 0.9), Word(2, 3, "world", 0.8)]
+    assert words_from_segments(segs) == [Word(0, 1, "hello", 0.9, space_before=True), Word(2, 3, "world", 0.8)]
+
+
+def test_words_from_segments_keeps_the_word_start_marker():
+    segs = [_seg(0, 3, [_w(0, 1, " But", 0.9), _w(1, 2, "ter", 0.9), _w(2, 3, "fly", 0.9)])]
+    assert [w.space_before for w in words_from_segments(segs)] == [True, False, False]
 
 
 def test_low_conf_spans_uses_threshold():

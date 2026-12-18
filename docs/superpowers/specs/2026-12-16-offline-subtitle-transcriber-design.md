@@ -231,7 +231,7 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - The report states which tracks came from published sources.
 
 ### Mixed English
-- English words or lines inside a non-English file stay in the native track as they are. When transcribed words are joined without spaces (Japanese, Chinese), a space is kept wherever both sides of the join are Latin (a letter or digit, or Latin punctuation before a letter), so a sung "I love you" stays three words on all three tracks.
+- English words or lines inside a non-English file stay in the native track as they are. When transcribed words are joined without spaces (Japanese, Chinese), a space is kept where Whisper starts a new word (its token began with a space) and both sides of the join are Latin (a letter or digit, Latin punctuation before it, or an opening quote or bracket after it). Token pieces of one word or number are glued back together, so a sung "I love you" stays three words and "Butterfly" or "2026" stays one, on all three tracks.
 - Romanization passes Latin-script text through unchanged.
 - Translation keeps lines that are already English as they are. The prompt tells the model to do this. A line that is entirely Latin script skips the LLM.
 - Known limit: when transcribing, Whisper may write sung English in katakana or Hangul, or garble it. Supplying lyrics fixes this.

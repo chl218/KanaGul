@@ -14,6 +14,7 @@ class Word:
     end: float
     text: str
     prob: float
+    space_before: bool = False  # Whisper's word-start marker: the raw token text began with a space
 
 
 @dataclass

@@ -211,3 +211,33 @@ def test_unwrapped_captions_keep_the_line_as_one():
     assert build_captions(words, "ja", "speech", wrap=False)[0].text == "君が好きI love you so much"
     groups = group_words(words, "ja", "music")
     assert split_at_onsets(groups, [], "ja", "music", wrap=False)[0].text == "君が好きI love you so much"
+
+
+# N1: Whisper splits an English word into token pieces; only a piece with a leading space starts a word.
+
+
+def _pieces(texts, lang="ja"):
+    words = [w(t, i * 0.1, i * 0.1 + 0.1) for i, t in enumerate(texts)]
+    return build_captions(words, lang, "speech", wrap=False)[0].text
+
+
+def test_multi_token_english_words_stay_whole():
+    assert _pieces([" But", "ter", "fly", "夢", "の", "中"]) == "Butterfly夢の中"
+    assert _pieces([" M", "erry", " Christmas"]) == "Merry Christmas"
+    assert _pieces([" d", "reaming", " of", " tomorrow"]) == "dreaming of tomorrow"
+    assert _pieces([" Super", "star", "我的"], "zh") == "Superstar我的"
+
+
+def test_split_digits_stay_together():
+    assert _pieces(["我", "在", "20", "26", "年"], "zh") == "我在2026年"
+    assert _pieces(["我", "在", " 20", "26", "年"], "yue") == "我在2026年"
+
+
+def test_cjk_to_latin_joins_are_unchanged():
+    assert _pieces(["好き", " OK", "。", " Yes"]) == "好きOK。Yes"
+    assert _pieces(["愛し", "てる", " I", " love", " you"]) == "愛してるI love you"
+    assert _pieces([" baby", "大好き"]) == "baby大好き"
+
+
+def test_opening_quote_after_a_latin_word_keeps_its_space():
+    assert _pieces([" say", ' "', "Hello", '"']) == 'say "Hello"'

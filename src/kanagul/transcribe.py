@@ -203,14 +203,17 @@ def vote_languages(per_window: Sequence[dict[str, float]]) -> Lang:
 
 
 def words_from_segments(segments: Sequence[Any]) -> list[Word]:
-    """Flatten segment words into Word objects, dropping blank words."""
+    """Flatten segment words into Word objects, dropping blank words. The text is stripped;
+    `space_before` records whether the raw text started a new word."""
     out = []
     for seg in segments:
         for w in getattr(seg, "words", None) or []:
             text = w.word.strip()
             if text:
                 prob = w.probability if w.probability is not None else 0.0
-                out.append(Word(w.start, w.end, text, prob))
+                # For ja/zh/yue Whisper gives one "word" per token, so a multi-token English
+                # word or number arrives in pieces; only the first piece has a leading space.
+                out.append(Word(w.start, w.end, text, prob, space_before=w.word[:1].isspace()))
     return out
 
 

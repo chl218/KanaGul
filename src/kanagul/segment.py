@@ -58,6 +58,7 @@ def wrap_text(text: str, max_chars: int, max_lines: int) -> str:
 
 
 _LATIN_TAIL_PUNCT = ",.!?;:'\")"
+_LATIN_OPEN_PUNCT = "\"'(["
 
 
 def _is_latin(ch: str) -> bool:
@@ -67,21 +68,28 @@ def _is_latin(ch: str) -> bool:
     return ch.isalpha() and unicodedata.name(ch, "").startswith("LATIN")
 
 
-def join_pieces(parts: list[str], lang: Lang) -> str:
-    """Join words: with spaces for English and Korean; otherwise without, except that
-    a space stays wherever both sides of the join are Latin (mixed English)."""
+def join_pieces(parts: list[tuple[str, bool]], lang: Lang) -> str:
+    """Join (text, starts_word) pieces: with spaces for English and Korean. Otherwise
+    without, except that a space stays where a piece starts a new word (Whisper's leading
+    space) and both sides of the join are Latin (mixed English). Token pieces of one
+    word or number ("But" "ter" "fly", "20" "26") are glued back together."""
+    texts = [t.strip() for t, _ in parts]
     if lang in ("en", "ko"):
-        return " ".join(parts)
+        return " ".join(t for t in texts if t)
     out = ""
-    for part in parts:
-        if out and part and _is_latin(part[0]) and (_is_latin(out[-1]) or out[-1] in _LATIN_TAIL_PUNCT):
+    for text, (_, starts_word) in zip(texts, parts):
+        if not text:
+            continue
+        right = _is_latin(text[0]) or text[0] in _LATIN_OPEN_PUNCT
+        left = bool(out) and (_is_latin(out[-1]) or out[-1] in _LATIN_TAIL_PUNCT)
+        if starts_word and left and right:
             out += " "
-        out += part
+        out += text
     return out
 
 
 def _join(words: list[Word], lang: Lang) -> str:
-    return join_pieces([w.text.strip() for w in words if w.text.strip()], lang)
+    return join_pieces([(w.text, w.space_before or w.text[:1].isspace()) for w in words], lang)
 
 
 def _fits(text: str, max_chars: int, max_lines: int) -> bool:
