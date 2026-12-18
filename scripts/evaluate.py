@@ -6,8 +6,9 @@ the audio-tool command.
 
 Usage: python scripts/evaluate.py [--samples samples] [--work DIR] [--song SUBSTRING ...] [--keep] [--published]
 
-Runs audio-tool on each sample mp3 alone (song mode, --timeline-start 0) and scores the output SRTs
-against the .lrc timeline and the .txt lyrics next to it. Prints numbers and timestamps only.
+Runs audio-tool transcribe on each sample mp3 alone (song mode, --timeline-start 0), then audio-tool
+translate on its native SRT, and scores the output SRTs against the .lrc timeline and the .txt lyrics
+next to it. Prints numbers and timestamps only.
 With --published, the English lines of each sample's .txt alone are given as --translation (from a
 temporary file in the work folder, deleted after the run), and the share of captions that got the
 correct reference English line is reported.

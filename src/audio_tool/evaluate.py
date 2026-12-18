@@ -925,7 +925,8 @@ def run_song(
     published: bool = False,
     judge_sleep: Callable[[float], None] = time.sleep,
 ) -> SongResult | None:
-    """Run audio-tool on the mp3 alone (no sidecars), then score it. None if the mp3 or references are missing.
+    """Transcribe the mp3 alone (no sidecars), translate the result, then score both. None if the mp3 or
+    references are missing. A failed transcription is scored as it is, without running translate.
 
     With `published`, the English lines of the sample's .txt alone (native and romanization lines removed)
     are written to a temporary file in the work folder and given as --translation; the file is always
@@ -941,23 +942,25 @@ def run_song(
     inp.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy2(mp3, inp / mp3.name)  # the mp3 only: no .lrc, no .txt
-    args = [str(inp / mp3.name), "--music", "--out", str(out), "--timeline-start", "0", "--quiet", *spec.extra_args]
+    native_srt = out / f"{spec.stem}.{spec.lang}.srt"
+    transcribe = ["transcribe", str(inp / mp3.name), "--music", "--out", str(out), "--timeline-start", "0", "--quiet", *spec.extra_args]
+    translate = ["translate", str(native_srt), "--music", "--out", str(out), "--quiet", *spec.extra_args]
     en_file = folder / "published.en.txt"  # beside in/, never in samples/ and never found as a sidecar
     if published:
         en_file.write_text("\n".join(refs.english) + "\n", encoding="utf-8", newline="\n")
-        args += ["--translation", str(en_file)]
+        translate += ["--translation", str(en_file)]
     started = time.monotonic()
     try:
-        code = cli.main(args)
+        code = cli.main(transcribe) or cli.main(translate)
     finally:
         en_file.unlink(missing_ok=True)
     seconds = time.monotonic() - started
     report_text = ""
     try:
-        native = _read_srt(out / f"{spec.stem}.{spec.lang}.srt")
+        native = _read_srt(native_srt)
         roman = _read_srt(out / f"{spec.stem}.{spec.roman_suffix}.srt")
         english = _read_srt(out / f"{spec.stem}.{spec.lang}-en.srt")
-        report = out / f"{spec.stem}.kanagul-report.txt"
+        report = out / f"{spec.stem}.translate-report.txt"
         report_text = report.read_text(encoding="utf-8") if report.is_file() else ""
         retried = len(re.findall(r"translation retried", report_text))
     finally:

@@ -519,27 +519,65 @@ def _fake_samples(tmp_path):
     return samples
 
 
-def _run(tmp_path, monkeypatch, keep, offset=0.0):
+def _fake_cli(monkeypatch, english=("Hello", "Thank you"), report="Flags: 0\n", transcribe_code=0, seen=None):
+    """Stands in for `audio-tool`: each tool writes its own tracks. Returns the recorded command lines."""
     from audio_tool import cli
     from audio_tool.common.srt import render_srt
 
+    calls = []
+    spans = [(0.95, 5.0), (4.95, 13.0)]
+
+    def write(out, suffix, lines):
+        caps = [Caption(start, end, text) for (start, end), text in zip(spans, lines)]
+        (out / f"song.{suffix}.srt").write_text(render_srt(caps), encoding="utf-8", newline="")
+
     def fake_main(argv):
+        calls.append(argv)
         out = Path(argv[argv.index("--out") + 1])
-        assert "--timeline-start" in argv and argv[argv.index("--timeline-start") + 1] == "0"
-        assert [p.name for p in Path(argv[0]).parent.iterdir()] == ["song.mp3"]  # audio only, no sidecars
-        native = [Caption(0.95, 5.0, "こんにちは"), Caption(4.95, 13.0, "ありがとう")]
-        english = [Caption(0.95, 5.0, "Hello"), Caption(4.95, 13.0, "Thank you")]
-        roman = [Caption(0.95, 5.0, "konnichiwa"), Caption(4.95, 13.0, "arigatou")]
-        for suffix, caps in (("ja", native), ("ja-romaji", roman), ("ja-en", english)):
-            (out / f"song.{suffix}.srt").write_text(render_srt(caps), encoding="utf-8", newline="")
-        (out / "song.kanagul-report.txt").write_text("Flags: 0\n", encoding="utf-8")
+        if argv[0] == "transcribe":
+            assert [f.name for f in Path(argv[1]).parent.iterdir()] == ["song.mp3"]  # audio only, no sidecars
+            if transcribe_code == 0:
+                write(out, "ja", ("こんにちは", "ありがとう"))
+                write(out, "ja-romaji", ("konnichiwa", "arigatou"))
+            return transcribe_code
+        assert Path(argv[1]).is_file()
+        if seen is not None:
+            seen["path"] = Path(argv[argv.index("--translation") + 1])
+            seen["lines"] = seen["path"].read_text(encoding="utf-8").splitlines()
+        write(out, "ja-en", english)
+        (out / "song.translate-report.txt").write_text(report, encoding="utf-8")
         return 0
 
     monkeypatch.setattr(cli, "main", fake_main)
+    return calls
+
+
+def _run(tmp_path, monkeypatch, keep, offset=0.0):
+    _fake_cli(monkeypatch)
     spec = ev.SongSpec("song", "ja", "ja-romaji", ref_offset_s=offset)
     work = tmp_path / "work"
     res = ev.run_song(spec, _fake_samples(tmp_path), work, _AutoClient(), keep=keep)
     return res, work
+
+
+def test_run_song_runs_transcribe_then_translate(tmp_path, monkeypatch):
+    calls = _fake_cli(monkeypatch, report="00:00:01,000  [en]  translation retried\n")
+    spec = ev.SongSpec("song", "ja", "ja-romaji", ("--lang", "ja"))
+    res = ev.run_song(spec, _fake_samples(tmp_path), tmp_path / "work", _AutoClient())
+    folder = tmp_path / "work" / "song"
+    out = str(folder / "out")
+    assert calls == [
+        ["transcribe", str(folder / "in" / "song.mp3"), "--music", "--out", out, "--timeline-start", "0", "--quiet", "--lang", "ja"],
+        ["translate", str(folder / "out" / "song.ja.srt"), "--music", "--out", out, "--quiet", "--lang", "ja"],
+    ]
+    assert res.return_code == 0 and res.retried == 1
+
+
+def test_run_song_skips_translate_when_transcribe_fails(tmp_path, monkeypatch):
+    calls = _fake_cli(monkeypatch, transcribe_code=1)
+    res = ev.run_song(ev.SongSpec("song", "ja", "ja-romaji"), _fake_samples(tmp_path), tmp_path / "work", _AutoClient())
+    assert [c[0] for c in calls] == ["transcribe"]
+    assert res.return_code == 1
 
 
 def test_run_song_scores_and_deletes_outputs_unless_keep(tmp_path, monkeypatch):
@@ -619,29 +657,12 @@ def test_published_counts_come_from_the_report_sources_line():
 
 
 def test_run_song_published_passes_english_only_file_and_deletes_it(tmp_path, monkeypatch):
-    from audio_tool import cli
-    from audio_tool.common.srt import render_srt
-
     seen = {}
-
-    def fake_main(argv):
-        out = Path(argv[argv.index("--out") + 1])
-        en = Path(argv[argv.index("--translation") + 1])
-        seen["lines"] = en.read_text(encoding="utf-8").splitlines()
-        seen["path"] = en
-        assert "samples" not in en.parts
-        native = [Caption(0.95, 5.0, "こんにちは"), Caption(4.95, 13.0, "ありがとう")]
-        english = [Caption(0.95, 5.0, "Hello"), Caption(4.95, 13.0, "Thanks")]
-        for suffix, caps in (("ja", native), ("ja-romaji", native), ("ja-en", english)):
-            (out / f"song.{suffix}.srt").write_text(render_srt(caps), encoding="utf-8", newline="")
-        (out / "song.kanagul-report.txt").write_text(
-            "Sources: native=transcribed, en=published (1/2 captions from published.en.txt)\n", encoding="utf-8"
-        )
-        return 0
-
-    monkeypatch.setattr(cli, "main", fake_main)
+    report = "Sources: en=published (1/2 captions from published.en.txt)\n"
+    calls = _fake_cli(monkeypatch, english=("Hello", "Thanks"), report=report, seen=seen)
     spec = ev.SongSpec("song", "ja", "ja-romaji")
     res = ev.run_song(spec, _fake_samples(tmp_path), tmp_path / "work", _AutoClient(), keep=True, published=True)
+    assert "--translation" not in calls[0] and "samples" not in seen["path"].parts
     assert seen["lines"] == ["Hello", "Thank you"]
     assert not seen["path"].exists()
     p = res.published

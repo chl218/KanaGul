@@ -18,7 +18,9 @@ from pathlib import Path
 import pytest
 
 from audio_tool import cli
+from audio_tool.common.config import LEAD_S, LINGER_S
 from audio_tool.common.progress import Ui
+from audio_tool.transcribe.config import MAX_CAPTION_SPEECH_S
 
 pytestmark = [pytest.mark.e2e, pytest.mark.gpu, pytest.mark.ollama]
 
@@ -145,8 +147,17 @@ def _assert_matched(tracks: dict[str, list[tuple[str, str]]]) -> int:
     return next(iter(counts.values()))
 
 
-def _report(folder: Path, stem: str) -> str:
-    path = folder / f"{stem}.kanagul-report.txt"
+def _run(media: Path, lang: str, *flags: str, transcribe: tuple[str, ...] = (), translate: tuple[str, ...] = ()) -> None:
+    """Both tools, one after the other, as a user runs them."""
+    assert cli.main(["transcribe", str(media), *flags, *transcribe, "--quiet"]) == 0
+    native = media.with_name(f"{media.stem}.{lang}.srt")
+    assert native.is_file(), f"missing {native.name}: {sorted(p.name for p in media.parent.glob('*.srt'))}"
+    assert not native.with_name(f"{media.stem}.{lang}-en.srt").exists()
+    assert cli.main(["translate", str(native), *flags, *translate, "--quiet"]) == 0
+
+
+def _report(folder: Path, stem: str, tool: str = "transcribe") -> str:
+    path = folder / f"{stem}.{tool}-report.txt"
     assert path.is_file()
     return path.read_text(encoding="utf-8")
 
@@ -192,7 +203,8 @@ class _SpyUi(Ui):
 @pytest.fixture
 def spy(monkeypatch):
     _SpyUi.instances = []
-    monkeypatch.setattr(cli, "Ui", _SpyUi)
+    monkeypatch.setattr("audio_tool.transcribe.cli.Ui", _SpyUi)
+    monkeypatch.setattr("audio_tool.translate.cli.Ui", _SpyUi)
     return _SpyUi
 
 
@@ -201,8 +213,7 @@ def spy(monkeypatch):
 
 
 def test_e2e_japanese_transcribed_music(tmp_path):
-    mp3 = _copy(tmp_path, FIRST_LOVE, ".mp3")
-    assert cli.main([str(mp3), "--music", "--quiet"]) == 0
+    _run(_copy(tmp_path, FIRST_LOVE, ".mp3"), "ja", "--music")
     tracks = _tracks(tmp_path, FIRST_LOVE, "ja")
     _assert_matched(tracks)
     report = _report(tmp_path, FIRST_LOVE)
@@ -211,8 +222,7 @@ def test_e2e_japanese_transcribed_music(tmp_path):
 
 
 def test_e2e_korean_transcribed_music(tmp_path):
-    mp3 = _copy(tmp_path, BLUE, ".mp3")
-    assert cli.main([str(mp3), "--music", "--quiet"]) == 0
+    _run(_copy(tmp_path, BLUE, ".mp3"), "ko", "--music")
     report = _report(tmp_path, BLUE)
     print("[e2e] korean_transcribed: detected", re.search(r"^Language: (\w+)", report, re.M).group(1))
     assert "Language: ko" in report and "native=transcribed" in report
@@ -226,8 +236,12 @@ def test_e2e_batch_folder(tmp_path, spy):
     folder.mkdir()
     _copy(folder, FIRST_LOVE, ".mp3")
     _copy(folder, BLUE, ".mp3")
-    assert cli.main([str(folder), "--music", "--quiet"]) == 0
-    results = spy.instances[-1].results
+    assert cli.main(["transcribe", str(folder), "--music", "--quiet"]) == 0
+    assert cli.main(["translate", str(folder), "--music", "--quiet"]) == 0  # finds the two native SRTs
+    transcribed, translated = (ui.results for ui in spy.instances)
+    results = transcribed
+    assert [r.media.name for r in translated] == [f"{BLUE}.ko.srt", f"{FIRST_LOVE}.ja.srt"]
+    assert all(r.status == "ok" for r in translated)
     sources = {r.media.name: r.sources for r in results}
     from audio_tool.common.models import TrackKind
 
@@ -236,15 +250,11 @@ def test_e2e_batch_folder(tmp_path, spy):
     assert all(r.status == "ok" for r in results)
 
 
-def test_e2e_check(tmp_path, spy):
-    _copy(tmp_path, FIRST_LOVE, ".mp3")
-    assert cli.main([str(tmp_path / f"{FIRST_LOVE}.mp3"), "--music", "--check", "--quiet"]) == 0
-    report = _report(tmp_path, FIRST_LOVE)
+def test_e2e_check(tmp_path):
+    _run(_copy(tmp_path, FIRST_LOVE, ".mp3"), "ja", "--music", translate=("--check",))
+    report = _report(tmp_path, FIRST_LOVE, "translate")
     assert re.search(r"^Models: .*check=gpt-oss:20b", report, re.M)
     _tracks(tmp_path, FIRST_LOVE, "ja")
-    # phased mode: every file's first stages ran before any translation
-    stages = spy.instances[-1].stages
-    assert stages.index("roman") < stages.index("english") < stages.index("check") < stages.index("write")
     _note("check", _tracks(tmp_path, FIRST_LOVE, "ja"), report)
 
 
@@ -276,17 +286,19 @@ def _build_long_file(tmp_path: Path, minutes: float) -> Path:
 
 def test_e2e_long_input(tmp_path, spy):
     long_file = _build_long_file(tmp_path, 65)
-    assert cli.main([str(long_file), "--quiet"]) == 0  # no --music: the speech path
+    assert cli.main(["transcribe", str(long_file), "--quiet"]) == 0  # no --music: the speech path
     ui = spy.instances[-1]
     assert ui.progress_events > 0
     assert ui.results and ui.results[0].status == "ok"
     report = _report(tmp_path, "long")
     lang = re.search(r"^Language: (\w+)", report, re.M).group(1)
+    assert cli.main(["translate", str(tmp_path / f"long.{lang}.srt"), "--quiet"]) == 0
     tracks = _tracks(tmp_path, "long", lang)
     count = _assert_matched(tracks)
-    for timing, _ in tracks[lang]:  # speech mode: no caption longer than MAX_CAPTION_SPEECH_S
+    longest = MAX_CAPTION_SPEECH_S + LEAD_S + LINGER_S  # the write-time rules extend the cue at both ends
+    for timing, _ in tracks[lang]:
         start, end = (_seconds(t) for t in timing.split(" --> "))
-        assert end - start <= 6.0 + 1e-6, timing
+        assert end - start <= longest + 1e-6, timing
     print(f"[e2e] long_input: lang={lang} captions={count} flags={_flag_count(report)} progress_events={ui.progress_events}")
     _note("long_input", tracks, report)
 
@@ -314,8 +326,10 @@ def test_e2e_offline(tmp_path, monkeypatch):
 
     monkeypatch.setattr(socket, "create_connection", create_connection)
     monkeypatch.setattr(socket.socket, "connect", connect)
-    assert cli.main([str(tmp_path / f"{FIRST_LOVE}.mp3"), "--music", "--quiet"]) == 0
-    assert attempts, "the run never connected to Ollama?"
+    assert cli.main(["transcribe", str(tmp_path / f"{FIRST_LOVE}.mp3"), "--music", "--quiet"]) == 0
+    assert attempts == [], "transcribe must not connect to anything"
+    assert cli.main(["translate", str(tmp_path / f"{FIRST_LOVE}.ja.srt"), "--music", "--quiet"]) == 0
+    assert attempts, "translate never connected to Ollama?"
     _assert_matched(_tracks(tmp_path, FIRST_LOVE, "ja"))
 
 
@@ -326,8 +340,7 @@ def _need_sample(stem: str, *exts: str) -> None:
 
 
 def _chinese_run(tmp_path: Path, stem: str, lang: str, roman: str, extra: list[str]):
-    _copy(tmp_path, stem, ".mp3")
-    assert cli.main([str(tmp_path / f"{stem}.mp3"), "--music", *extra, "--quiet"]) == 0
+    _run(_copy(tmp_path, stem, ".mp3"), lang, "--music", *extra)
     tracks = _tracks(tmp_path, stem, lang, roman)
     _assert_matched(tracks)
     report = _report(tmp_path, stem)
