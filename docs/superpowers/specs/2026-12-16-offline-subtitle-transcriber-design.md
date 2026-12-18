@@ -2,6 +2,8 @@
 
 Date: 2026-12-16
 Status: approved 2026-12-16
+Superseded for commands, report names and structure by
+[2026-12-18-audio-tool-split-design.md](2026-12-18-audio-tool-split-design.md)
 
 ## Intent
 
