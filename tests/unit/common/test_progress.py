@@ -1,8 +1,7 @@
 from pathlib import Path
 
 from audio_tool.common.models import TrackKind
-from audio_tool.common.progress import FileResult
-from audio_tool.common.progress import Ui
+from audio_tool.common.progress import FileResult, SavedResult, Ui
 
 
 def _result(name, status="ok", message=""):
@@ -135,3 +134,25 @@ def test_summary_survives_a_cp1252_stdout(monkeypatch):
     Ui(quiet=False).summary([_result("宇多田.mp3")], 1.0)
     sys.stdout.flush()
     assert b"mp3" in raw.getvalue()
+
+
+def test_saved_summary(capsys):
+    folder = Path("out")
+    results = [
+        SavedResult(Path("宇多田 [live].mp3"), "ok", [folder / "宇多田 [live].vocals.wav", folder / "x.music.wav"]),
+        SavedResult(Path("b.mp3"), "skipped", [], "use --overwrite"),
+        SavedResult(Path("c.mp3"), "failed", [], "c.mp3: boom"),
+    ]
+    Ui(quiet=True).saved_summary(results, 65.0)
+    out = capsys.readouterr().out
+    for text in ("File", "Written", "Status", "宇多田 [live].mp3", "x.music.wav", "b.mp3", "c.mp3", "skipped", "failed"):
+        assert text in out
+    assert "3 file(s): 1 ok, 1 skipped, 1 failed. Total time 1m 05s." in out
+
+
+def test_save_stage_has_a_label(capsys):
+    ui = Ui(quiet=False)
+    ui.file_start(Path("a.mp3"), 1, 1)
+    ui.stage(Path("a.mp3"), "save")
+    ui.close()
+    assert "done: save files" in capsys.readouterr().err

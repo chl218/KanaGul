@@ -7,6 +7,7 @@ bars and the file headers but keeps warnings and the summary.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
@@ -40,12 +41,22 @@ class FileResult:
     message: str
 
 
+@dataclass
+class SavedResult:
+    """One input of a tool that writes audio files."""
+
+    media: Path
+    status: Status
+    written: list[Path]
+    message: str = ""
+
+
 class UiLike(Protocol):
     """What the pipeline tells the user interface (`Ui` is the rich one).
 
     For each file, in order: `file_start(media, index, total)` (1-based index), then
     `stage(media, name)` as each stage begins (names: prepare, audio, separate,
-    native, roman, english, check, write), `progress(media, done, total)` for long
+    native, roman, english, check, write, save), `progress(media, done, total)` for long
     stages (transcription seconds, translation batches), and finally
     `file_finish(result)`. In phased mode all `file_start` calls come first and all
     `file_finish` calls last. `warn(message)` reports anything the user should know
@@ -55,7 +66,7 @@ class UiLike(Protocol):
     def file_start(self, media: Path, index: int, total: int) -> None: ...
     def stage(self, media: Path, name: str) -> None: ...
     def progress(self, media: Path, done: float, total: float) -> None: ...
-    def file_finish(self, result: FileResult) -> None: ...
+    def file_finish(self, result: FileResult | SavedResult) -> None: ...
     def warn(self, message: str) -> None: ...
 
 
@@ -69,6 +80,7 @@ _LABELS = {
     "english": "translate",
     "check": "check translation",
     "write": "write files",
+    "save": "save files",
 }
 
 
@@ -81,6 +93,10 @@ def format_elapsed(seconds: float) -> str:
     if minutes:
         return f"{minutes}m {secs:02d}s"
     return f"{secs}s"
+
+
+def _status(result: FileResult | SavedResult) -> Text:
+    return Text(result.status if not result.message else f"{result.status}: {result.message}")
 
 
 class Ui:
@@ -140,7 +156,7 @@ class Ui:
             return
         self._progress.update(task_id, total=total, completed=done)
 
-    def file_finish(self, result: FileResult) -> None:
+    def file_finish(self, result: FileResult | SavedResult) -> None:
         if self.quiet:
             return
         self._end_stage(result.media)
@@ -175,10 +191,21 @@ class Ui:
         table.add_column("Status", overflow="fold")
         for r in results:
             sources = ", ".join(f"{kind.value}: {src}" for kind, src in r.sources.items()) or "-"
-            status = r.status if not r.message else f"{r.status}: {r.message}"
             table.add_row(
-                Text(r.media.name), r.lang or "-", Text(sources), str(r.captions), str(r.flags), Text(status)
+                Text(r.media.name), r.lang or "-", Text(sources), str(r.captions), str(r.flags), _status(r)
             )
+        self._print_summary(table, results, elapsed_s)
+
+    def saved_summary(self, results: list[SavedResult], elapsed_s: float) -> None:
+        self.close()
+        table = Table(show_lines=False)
+        for column in ("File", "Written", "Status"):
+            table.add_column(column, overflow="fold")
+        for r in results:
+            table.add_row(Text(r.media.name), Text("\n".join(p.name for p in r.written) or "-"), _status(r))
+        self._print_summary(table, results, elapsed_s)
+
+    def _print_summary(self, table: Table, results: Sequence[FileResult | SavedResult], elapsed_s: float) -> None:
         self._out.print(table)
         failed = sum(r.status == "failed" for r in results)
         skipped = sum(r.status == "skipped" for r in results)
