@@ -20,38 +20,43 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
-from audio_tool.config import (
+from audio_tool.common.config import MAX_CAPTION_MUSIC_S, MAX_CHARS_LATIN, MAX_LINES_DERIVED, MIN_CAPTION_S
+from audio_tool.transcribe.config import (
     LOW_CONF_LOGPROB,
     LOW_CONF_LOGPROB_MUSIC,
-    MAX_CAPTION_MUSIC_S,
-    MAX_CHARS_LATIN,
-    MAX_LINES_DERIVED,
-    MIN_CAPTION_S,
-    PHASED_MODEL_BYTES,
     SPLIT_ONSET_DB,
     SPLIT_QUIET_S,
     SPLIT_WINDOW_S,
 )
-from audio_tool.check import check_translations
-from audio_tool.guard import apply_guard, lrc_silence_flags
-from audio_tool.lrc import LrcLine, parse_lrc
-from audio_tool.match_translation import match_published, read_published
-from audio_tool.pairing import pair_by_native as _pair_by_native
-from audio_tool.models import LANGS, Caption, Flag, FlagReason, Lang, TrackKind, track_suffixes
-from audio_tool.ollama_client import ChatClient, OllamaUnavailable
-from audio_tool.romanize import normalize_native, romanize
-from audio_tool.scripts import detect_text_language
-from audio_tool.segment import build_captions, group_words, native_limits, split_at_onsets, wrap_text
-from audio_tool.sources import find_sibling_text, find_sidecars, read_lines, split_bilingual_txt, split_trilingual_txt
-from audio_tool.sources import pair_published
-from audio_tool.timing import apply_timing_rules
-from audio_tool.srt import apply_lyric_marks, format_timestamp, write_srt
-from audio_tool.report import write_report
-from audio_tool.transcribe import AlignedLine, Transcript, fill_unplaced, normalize_for_match
-from audio_tool.translate import reading_speed_flags, translate_captions
+from audio_tool.translate.config import PHASED_MODEL_BYTES
+from audio_tool.translate.check import check_translations
+from audio_tool.transcribe.guard import apply_guard, lrc_silence_flags
+from audio_tool.common.lrc import LrcLine, parse_lrc
+from audio_tool.translate.match_translation import match_published, read_published
+from audio_tool.common.pairing import pair_by_native as _pair_by_native
+from audio_tool.common.models import LANGS, Caption, Flag, FlagReason, Lang, TrackKind, track_suffixes
+from audio_tool.translate.ollama_client import ChatClient, OllamaUnavailable
+from audio_tool.common.text import normalize_native
+from audio_tool.transcribe.romanize import romanize
+from audio_tool.common.scripts import detect_text_language
+from audio_tool.common.text import wrap_text
+from audio_tool.transcribe.segment import build_captions, group_words, native_limits, split_at_onsets
+from audio_tool.common.sources import (
+    find_sibling_text,
+    find_sidecars,
+    read_lines,
+    split_bilingual_txt,
+    split_trilingual_txt,
+)
+from audio_tool.common.sources import pair_published
+from audio_tool.transcribe.timing import apply_timing_rules
+from audio_tool.common.srt import apply_lyric_marks, format_timestamp, write_srt
+from audio_tool.common.progress import FileResult, Status, UiLike
+from audio_tool.common.report import write_report
+from audio_tool.transcribe.engine import AlignedLine, fill_unplaced, Transcript
+from audio_tool.translate.translator import reading_speed_flags, translate_captions
 
 Energy = Callable[[float, float], float]
-Status = Literal["ok", "skipped", "failed"]
 
 _SWITCH_TRIES = 3
 _SWITCH_DELAY_S = 2.0
@@ -88,25 +93,6 @@ class AudioLike(Protocol):
 class ChatClientWithSizes(ChatClient, Protocol):
     def list_models(self) -> dict[str, int]: ...
     def unload(self, model: str) -> None: ...
-
-
-class UiLike(Protocol):
-    """What the pipeline tells the user interface (Task 16 builds the rich one).
-
-    For each file, in order: `file_start(media, index, total)` (1-based index), then
-    `stage(media, name)` as each stage begins (names: prepare, audio, separate,
-    native, roman, english, check, write), `progress(media, done, total)` for long
-    stages (transcription seconds, translation batches), and finally
-    `file_finish(result)`. In phased mode all `file_start` calls come first and all
-    `file_finish` calls last. `warn(message)` reports anything the user should know
-    that is not a failure.
-    """
-
-    def file_start(self, media: Path, index: int, total: int) -> None: ...
-    def stage(self, media: Path, name: str) -> None: ...
-    def progress(self, media: Path, done: float, total: float) -> None: ...
-    def file_finish(self, result: FileResult) -> None: ...
-    def warn(self, message: str) -> None: ...
 
 
 @runtime_checkable
@@ -147,17 +133,6 @@ class RunOptions:
     quiet: bool = False
     lyric_marks: Literal["none", "notes", "italic"] = "none"  # English track of songs, at write time
     timeline_start_s: float = 3600.0  # added to SRT times at write time only
-
-
-@dataclass
-class FileResult:
-    media: Path
-    status: Status
-    lang: Lang | None
-    sources: dict[TrackKind, str]
-    captions: int
-    flags: int
-    message: str
 
 
 # ------------------------------------------------------------------ small helpers

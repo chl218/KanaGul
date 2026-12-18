@@ -174,7 +174,7 @@ def validate_judge_reply(reply: str, expected: list[int]) -> dict[int, tuple[boo
 
 def _chat_with_retry(client, model: str, user: str) -> str:
     """Model loads can fail transiently right after another model is unloaded; wait and retry."""
-    from audio_tool.ollama_client import OllamaUnavailable
+    from audio_tool.translate.ollama_client import OllamaUnavailable
 
     for attempt in range(4):
         try:
@@ -216,11 +216,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, default=Path("samples/probe"))
     args = ap.parse_args(argv)
 
-    from audio_tool.lrc import parse_lrc
-    from audio_tool.models import Caption
-    from audio_tool.ollama_client import OllamaClient
-    from audio_tool.scripts import detect_text_language, is_latin_only
-    from audio_tool.translate import translate_captions
+    from audio_tool.common.lrc import parse_lrc
+    from audio_tool.common.models import Caption
+    from audio_tool.translate.ollama_client import OllamaClient
+    from audio_tool.common.scripts import detect_text_language, is_latin_only
+    from audio_tool.translate.translator import translate_captions
 
     lrc = parse_lrc(args.lrc.read_text(encoding="utf-8"), None)
     captions = [Caption(ln.start, ln.end, ln.text) for ln in lrc.lines]

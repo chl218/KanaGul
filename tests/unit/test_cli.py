@@ -5,10 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from audio_tool import cli, model_store
-from audio_tool.models import TrackKind
-from audio_tool.ollama_client import OllamaUnavailable
-from audio_tool.pipeline import FileResult
+from audio_tool import cli
+from audio_tool.transcribe import model_store
+from audio_tool.common.models import TrackKind
+from audio_tool.translate.ollama_client import OllamaUnavailable
+from audio_tool.common.progress import FileResult
 
 
 class FakeOllama:
@@ -276,7 +277,7 @@ def test_ollama_client_uses_url_and_real_sleep(env):
 
 
 def test_engine_factory_remembers_a_missing_model_and_does_not_rehash(monkeypatch):
-    import audio_tool.transcribe as transcribe
+    import audio_tool.transcribe.engine as transcribe
 
     calls = []
 
@@ -296,7 +297,7 @@ def test_engine_factory_remembers_a_missing_model_and_does_not_rehash(monkeypatc
 
 
 def test_engine_factory_hints_setup_for_corrupt_model(monkeypatch):
-    import audio_tool.transcribe as transcribe
+    import audio_tool.transcribe.engine as transcribe
 
     def corrupt(*a, **k):
         raise model_store.ModelCorrupt("whisper-large-v3: failed SHA-256 check: model.bin")
@@ -308,7 +309,7 @@ def test_engine_factory_hints_setup_for_corrupt_model(monkeypatch):
 
 
 def test_model_failure_during_run_exits_2(env, monkeypatch, capsys):
-    import audio_tool.transcribe as transcribe
+    import audio_tool.transcribe.engine as transcribe
 
     calls = []
 
@@ -361,7 +362,7 @@ def test_help_lists_options(capsys):
 
 
 def test_energy_factory_returns_a_callable_over_time_spans(monkeypatch):
-    import audio_tool.separate as separate
+    import audio_tool.transcribe.separate as separate
 
     class FakeEnergy:
         def __init__(self, path):

@@ -1,6 +1,6 @@
 import pytest
 
-from audio_tool import model_store
+from audio_tool.transcribe import model_store
 
 pytestmark = pytest.mark.network
 

@@ -17,12 +17,14 @@ from urllib.parse import urlparse
 
 import httpx
 
-from audio_tool import __version__, model_store
-from audio_tool.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, DEFAULT_OLLAMA_URL, DEFAULT_TIMELINE_START, DEFAULT_WHISPER
-from audio_tool.ollama_client import OllamaUnavailable
-from audio_tool.progress import Ui
-from audio_tool.sources import InputError, expand_inputs, find_sidecars
-from audio_tool.srt import parse_timeline_start
+from audio_tool import __version__
+from audio_tool.transcribe import model_store
+from audio_tool.transcribe.config import DEFAULT_TIMELINE_START, DEFAULT_WHISPER
+from audio_tool.translate.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, DEFAULT_OLLAMA_URL
+from audio_tool.translate.ollama_client import OllamaUnavailable
+from audio_tool.common.progress import Ui
+from audio_tool.common.sources import InputError, expand_inputs, find_sidecars
+from audio_tool.common.srt import parse_timeline_start
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_INTERRUPTED = 0, 1, 2, 130
 _SETUP_HINT = "run 'audio-tool setup'"
@@ -119,7 +121,7 @@ def _model_present(name: str) -> bool:
 
 
 def _ollama_client(url: str):
-    from audio_tool.ollama_client import OllamaClient
+    from audio_tool.translate.ollama_client import OllamaClient
 
     return OllamaClient(base_url=url)
 
@@ -187,25 +189,25 @@ def _hinted(factory, failures: list[Exception]):
 
 def _build_engines(ollama_url: str, failures: list[Exception] | None = None):
     failures = [] if failures is None else failures
-    from audio_tool import audio
+    from audio_tool.transcribe import audio
     from audio_tool.pipeline import Engines
 
     def transcriber():
-        from audio_tool.transcribe import Transcriber
+        from audio_tool.transcribe.engine import Transcriber
 
         return Transcriber()
 
     def separator():
-        from audio_tool.separate import VocalSeparator
+        from audio_tool.transcribe.separate import VocalSeparator
 
         return VocalSeparator()
 
     def energy(path: Path):
-        from audio_tool.separate import VocalEnergy
+        from audio_tool.transcribe.separate import VocalEnergy
 
         return VocalEnergy(path)  # callable as (start, end) -> dBFS, and has onsets()
 
-    from audio_tool.ollama_client import OllamaClient
+    from audio_tool.translate.ollama_client import OllamaClient
 
     return Engines(
         transcriber_factory=_hinted(transcriber, failures),

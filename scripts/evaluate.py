@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     from audio_tool.evaluate import SONGS, format_result, meets_target, run_song
-    from audio_tool.ollama_client import OllamaClient
+    from audio_tool.translate.ollama_client import OllamaClient
 
     client = OllamaClient()
     results = []

@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from audio_tool.models import Word
-from test_pipeline import FakeOllama, FakeTranscriber, Rig, media, texts
+from audio_tool.common.models import Word
+from fakes import FakeOllama, FakeTranscriber, media, texts
+from test_pipeline import Rig
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "translate_requests.json"
 

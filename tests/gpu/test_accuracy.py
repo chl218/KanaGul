@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from audio_tool import evaluate as ev
-from audio_tool.ollama_client import OllamaClient
+from audio_tool.translate.ollama_client import OllamaClient
 
 pytestmark = [pytest.mark.e2e, pytest.mark.gpu, pytest.mark.ollama]
 
@@ -23,7 +23,7 @@ SAMPLES = Path(__file__).resolve().parents[2] / "samples"
 
 def _need_environment() -> None:
     try:
-        from audio_tool import gpu
+        from audio_tool.transcribe import gpu
 
         gpu.ensure_cuda_dlls()
         import torch

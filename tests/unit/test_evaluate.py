@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from audio_tool import evaluate as ev
-from audio_tool.models import Caption
-from audio_tool.ollama_client import OllamaUnavailable
+from audio_tool.common.models import Caption
+from audio_tool.translate.ollama_client import OllamaUnavailable
 
 
 def test_module_imports_nothing_heavy_at_top_level():
@@ -521,7 +521,7 @@ def _fake_samples(tmp_path):
 
 def _run(tmp_path, monkeypatch, keep, offset=0.0):
     from audio_tool import cli
-    from audio_tool.srt import render_srt
+    from audio_tool.common.srt import render_srt
 
     def fake_main(argv):
         out = Path(argv[argv.index("--out") + 1])
@@ -620,7 +620,7 @@ def test_published_counts_come_from_the_report_sources_line():
 
 def test_run_song_published_passes_english_only_file_and_deletes_it(tmp_path, monkeypatch):
     from audio_tool import cli
-    from audio_tool.srt import render_srt
+    from audio_tool.common.srt import render_srt
 
     seen = {}
 
