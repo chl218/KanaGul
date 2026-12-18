@@ -6,17 +6,16 @@ import glob
 import os
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
 from audio_tool.common.models import Flag, FlagReason, TrackKind
 from audio_tool.common.scripts import is_latin_only
 
-MEDIA_EXTS = {
-    ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma",
-    ".mp4", ".mov", ".mkv", ".webm", ".avi", ".mxf",
-}  # fmt: skip
+AUDIO_EXTS = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma"}
+VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".mxf"}
+MEDIA_EXTS = AUDIO_EXTS | VIDEO_EXTS
 
 _GLOB_CHARS = set("*?[")
 
@@ -40,6 +39,21 @@ def is_media(p: Path) -> bool:
     return p.is_file() and p.suffix.lower() in MEDIA_EXTS
 
 
+def is_split_off(path: Path, kinds: Collection[str] = ("vocals", "music", "audio")) -> bool:
+    """`<name>.<kind>.wav`, as the decompose tools write it, with the file it came from beside it.
+
+    Only a video has its audio split off, so `<name>.audio.wav` needs a video beside it.
+    """
+    name, dot, kind = path.stem.rpartition(".")
+    if not dot or kind.casefold() not in kinds or path.suffix.lower() != ".wav":
+        return False
+    sources = VIDEO_EXTS if kind.casefold() == "audio" else MEDIA_EXTS
+    return any(
+        c.stem.casefold() == name.casefold() and c.suffix.lower() in sources and c.is_file()
+        for c in path.parent.iterdir()
+    )
+
+
 @dataclass(frozen=True)
 class InputRules:
     """Which files a tool takes, depending on how the user gave them."""
@@ -50,7 +64,26 @@ class InputRules:
     in_folder: Callable[[Path], bool]
 
 
-MEDIA_INPUTS = InputRules("media files", lambda p: None, is_media, is_media)
+def _media_input(p: Path) -> bool:
+    return is_media(p) and not is_split_off(p)
+
+
+def _song_input(p: Path) -> bool:
+    # A video's extracted audio is a song like any other; only this tool's own files are left out.
+    return p.suffix.lower() in AUDIO_EXTS and not is_split_off(p, ("vocals", "music"))
+
+
+def _video_input(p: Path) -> bool:
+    return p.suffix.lower() in VIDEO_EXTS
+
+
+def _not_video(p: Path) -> str | None:
+    return "is already audio" if p.suffix.lower() in AUDIO_EXTS else None
+
+
+MEDIA_INPUTS = InputRules("media files", lambda p: None, _media_input, _media_input)
+SONG_INPUTS = InputRules("audio files", lambda p: None, _song_input, _song_input)
+VIDEO_INPUTS = InputRules("video files", _not_video, _video_input, _video_input)
 
 
 def expand_inputs(args: list[str], rules: InputRules = MEDIA_INPUTS) -> list[Path]:

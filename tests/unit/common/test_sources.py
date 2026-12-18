@@ -4,9 +4,13 @@ import pytest
 from audio_tool.common.models import FlagReason, TrackKind
 from audio_tool.common.sources import (
     InputError,
+    MEDIA_INPUTS,
+    SONG_INPUTS,
+    VIDEO_INPUTS,
     InputRules,
     TextFileError,
     expand_inputs,
+    is_split_off,
     find_sidecars,
     pair_published,
     read_lines,
@@ -236,3 +240,61 @@ def test_text_blocks_split_at_blank_lines(tmp_path):
     assert text_blocks(p) == [["a", "b"], ["c"]]
     p.write_text("\n", "utf-8")
     assert text_blocks(p) == []
+
+
+# ------------------------------------------------------------------ files split off another one
+
+_FOLDERS = [
+    # files in the folder, what transcribe takes, what decompose-song takes, what decompose-video takes
+    ("song.mp3 song.vocals.wav song.music.wav", "song.mp3", "song.mp3", ""),
+    ("clip.mp4 clip.audio.wav", "clip.mp4", "clip.audio.wav", "clip.mp4"),
+    ("song.vocals.wav", "song.vocals.wav", "song.vocals.wav", ""),
+    ("SONG.MP3 song.Vocals.WAV", "SONG.MP3", "SONG.MP3", ""),
+    ("a.mp3 b.music.wav", "a.mp3 b.music.wav", "a.mp3 b.music.wav", ""),
+    ("talk.mp3 talk.audio.wav", "talk.audio.wav talk.mp3", "talk.audio.wav talk.mp3", ""),  # no video: not split off
+    (
+        "clip.mp4 clip.audio.wav clip.audio.vocals.wav clip.audio.music.wav",  # both tools, one after the other
+        "clip.mp4", "clip.audio.wav", "clip.mp4",
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("by", ["folder", "pattern"])
+@pytest.mark.parametrize("names, transcribe, song, video", _FOLDERS)
+def test_split_off_files_are_not_new_inputs(tmp_path, by, names, transcribe, song, video):
+    for name in names.split():
+        (tmp_path / name).write_bytes(b"x")
+    (tmp_path / "notes.txt").write_bytes(b"x")
+    arg = str(tmp_path if by == "folder" else tmp_path / "*")
+    for rules, expected in ((MEDIA_INPUTS, transcribe), (SONG_INPUTS, song), (VIDEO_INPUTS, video)):
+        if by == "pattern" and not expected:
+            with pytest.raises(InputError, match=f"no {rules.what} match"):
+                expand_inputs([arg], rules)
+        else:
+            assert [p.name for p in expand_inputs([arg], rules)] == expected.split()
+
+
+def test_split_off_files_can_be_named(tmp_path):
+    names = ["clip.audio.wav", "clip.mp4", "song.mp3", "song.music.wav", "song.vocals.wav"]
+    for name in names:
+        (tmp_path / name).write_bytes(b"x")
+    args = [str(tmp_path / name) for name in names]
+    assert [p.name for p in expand_inputs(args, MEDIA_INPUTS)] == names
+    assert [p.name for p in expand_inputs(args, SONG_INPUTS)] == names  # also the video
+
+
+@pytest.mark.parametrize("name", ["song.mp3", "clip.audio.wav", "A.FLAC"])
+def test_video_tool_refuses_a_named_audio_file(tmp_path, name):
+    (tmp_path / name).write_bytes(b"x")
+    with pytest.raises(InputError, match=f"{name}: is already audio"):
+        expand_inputs([str(tmp_path / name)], VIDEO_INPUTS)
+
+
+def test_is_split_off_looks_only_for_the_kinds_asked(tmp_path):
+    for name in ("clip.mp4", "clip.audio.wav", "clip.vocals.wav", "clip.vocals.mp3"):
+        (tmp_path / name).write_bytes(b"x")
+    assert is_split_off(tmp_path / "clip.audio.wav")
+    assert not is_split_off(tmp_path / "clip.audio.wav", ("vocals", "music"))
+    assert is_split_off(tmp_path / "clip.vocals.wav", ("vocals", "music"))
+    assert not is_split_off(tmp_path / "clip.vocals.mp3")  # the tools write only .wav
+    assert not is_split_off(tmp_path / "clip.mp4")
