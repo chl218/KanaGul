@@ -32,18 +32,3 @@ The models go into `%USERPROFILE%\.cache\audio-tool\models`, or into `models` in
 `AUDIO_TOOL_HOME`. `audio-tool setup --verify` checks the files again and downloads nothing.
 
 Keep ffmpeg updated (`winget upgrade Gyan.FFmpeg`); old builds mis-read some containers.
-
-## Upgrading from kanagul
-
-This project used to be one command called `kanagul`. Remove it, and move the models so that setup does
-not download 3 GB again (PowerShell):
-
-```
-uv tool uninstall kanagul
-New-Item -ItemType Directory -Force "$HOME\.cache\audio-tool"
-Move-Item "$HOME\.cache\kanagul\models" "$HOME\.cache\audio-tool\models"
-```
-
-`KANAGUL_HOME` is no longer read; use `AUDIO_TOOL_HOME`. `kanagul song.mp3` is now two commands,
-`audio-tool transcribe` and `audio-tool translate`. `--no-translate` is gone because `transcribe` never
-translates.
