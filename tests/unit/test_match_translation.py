@@ -72,6 +72,7 @@ def test_backward_jump_falls_back_to_draft_with_flag():
     out, _ = run(["あ", "い", "う"], FILE4, [matches((1, [3]), (2, [1]), (3, [4]))])
     assert out.texts == ["Line three", "draft 2", "Line four"]
     assert out.from_file == [True, False, True]
+    assert out.proposed == [[2], [0], [3]]  # 0-based lines before the forward check, for diagnosis
     [flag] = out.flags
     assert flag.reason == FlagReason.PUBLISHED_UNMATCHED
     assert flag.track == TrackKind.EN

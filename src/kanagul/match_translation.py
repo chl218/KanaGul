@@ -13,7 +13,7 @@ import difflib
 import json
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -35,6 +35,7 @@ class MatchOutcome:
     texts: list[str]  # one per caption: the matched file text, or the draft
     from_file: list[bool]
     flags: list[Flag]
+    proposed: list[list[int] | None] = field(default_factory=list)  # 0-based lines per caption before the forward check
 
 
 # ------------------------------------------------------------------ the file
@@ -254,4 +255,4 @@ def match_published(
             continue
         if keys[i]:
             chorus[keys[i]] = texts[i]
-    return MatchOutcome(texts, from_file, flags)
+    return MatchOutcome(texts, from_file, flags, found)
