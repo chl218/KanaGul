@@ -1,5 +1,6 @@
-"""Small WAV files for tests, made from numbers."""
+"""Small sound and video files for tests."""
 
+import subprocess
 import wave
 from pathlib import Path
 
@@ -23,3 +24,14 @@ def wav(path: Path, left, right=None, rate: int = RATE) -> Path:
 def sine(seconds: float, amp: float, rate: int = RATE):
     t = np.arange(int(seconds * rate)) / rate
     return amp * np.sin(2 * np.pi * 440 * t)
+
+
+def video(path: Path, seconds: float = 2.0, tones: tuple[int, ...] = (440,), rate: int = 44100) -> Path:
+    """A small clip made by ffmpeg, with one stereo audio track per tone."""
+    args = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=s=64x64:r=10:d={seconds}"]
+    for hz in tones:
+        args += ["-f", "lavfi", "-i", f"sine=f={hz}:r={rate}:d={seconds}"]
+    for track in range(len(tones) + 1):
+        args += ["-map", str(track)]
+    subprocess.run([*args, "-ac", "2", str(path)], check=True)
+    return path

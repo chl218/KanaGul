@@ -91,7 +91,8 @@ def extract_audio(
     args = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(src), "-map", "0:a:0", "-vn",
-        *shape, "-c:a", "pcm_s16le", str(dst),
+        *shape, "-c:a", "pcm_s16le",
+        "-f", "wav", "-rf64", "auto", str(dst),  # named here, as dst may be a .part; RF64 once past 4 GB
     ]  # fmt: skip
     try:
         if on_progress is None:

@@ -11,12 +11,14 @@ from rich.console import Console
 from audio_tool.cli import TOOLS, main
 from audio_tool.common.help import render_main_help, render_tool_help
 
-TOOL_NAMES = ["transcribe", "translate"]
+TOOL_NAMES = ["transcribe", "translate", "decompose-video"]
+FULL = ["Input (required)", "Optional input", "Processing", "Output", "Examples"]
+BOXES = {"transcribe": FULL, "translate": FULL, "decompose-video": ["Input (required)", "Output", "Examples"]}
 COLOUR = re.compile(r"\x1b\[[\d;]*3[0-7]")
 
 
 def parser_of(tool):
-    return importlib.import_module(f"audio_tool.{tool}.cli").build_parser()
+    return importlib.import_module(f"audio_tool.{tool.replace('-', '_')}.cli").build_parser()
 
 
 def flags(tool):
@@ -46,7 +48,7 @@ def test_help_shows_every_flag_with_a_comment_and_default(tool):
 @pytest.mark.parametrize("tool", TOOL_NAMES)
 def test_boxes_come_in_order_and_examples_last(tool):
     text = help_text(tool, width=100, legacy_windows=False)
-    titles = ["Input (required)", "Optional input", "Processing", "Output", "Examples"]
+    titles = BOXES[tool]
     tops = [line for line in text.splitlines() if line.startswith("╭")]
     assert len(tops) == len(titles)
     assert all(title in top for title, top in zip(titles, tops))
@@ -123,7 +125,7 @@ def test_main_help_fits_a_narrow_window():
 
 def test_help_does_not_load_the_engines():
     code = (
-        "import sys; from audio_tool.cli import main; main([]); main(['transcribe', '--help']); main(['translate', '-h']); "
+        "import sys; from audio_tool.cli import main; main([]); main(['transcribe', '--help']); main(['translate', '-h']); main(['decompose-video', '-h']); "
         "sys.exit(1 if {'torch', 'faster_whisper', 'demucs', 'stable_whisper'} & set(sys.modules) else 0)"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True)
