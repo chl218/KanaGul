@@ -300,3 +300,65 @@ def test_report_contents(tmp_path):
     (tmp_path / "b.txt").write_text("猫がいる\n\n歩く\n", "utf-8")
     Rig(FakeOllama(crash=OllamaUnavailable("down"))).run([tmp_path / "b.txt"])
     assert "line 2  [en]  translation failed" in report(tmp_path, "b.txt.translate-report.txt")
+
+
+# ------------------------------------------------------------------ found in the final review
+
+
+@pytest.mark.parametrize("odd", ["1, 2, 3, 4!", "...", "The word 猫 means cat"])
+@pytest.mark.parametrize("name", ["song.lrc", "song.ja.srt"])
+def test_english_file_with_an_odd_line_still_pairs_by_count(tmp_path, odd, name):
+    (tmp_path / "song.lrc").write_text(LRC3, "utf-8")
+    srt(tmp_path)
+    (tmp_path / "song.en.txt").write_text(f"A cat\n{odd}\nWalking\n", "utf-8")
+    rig = Rig()
+    [res] = rig.run([tmp_path / name])
+    assert res.sources[TrackKind.EN] == "published (3/3 captions from song.en.txt)"
+    assert rig.ollama.translate_calls == []
+
+
+def test_bilingual_lines_are_never_paired_by_count(tmp_path):
+    (tmp_path / "song.lrc").write_text("[00:00.00]猫\n[00:05.00]犬\n[00:10.00]鳥が\n[00:15.00]歩く\n", "utf-8")
+    (tmp_path / "song.en.txt").write_text("猫\nCat\n犬\nDog\n", "utf-8")
+    Rig().run([tmp_path / "song.lrc"])
+    out = (tmp_path / "song.ja-en.lrc").read_text("utf-8")
+    assert "[00:00.00]Cat" in out and "[00:05.00]Dog" in out and "猫" not in out
+
+
+def test_a_chinese_translation_in_the_lrc_is_not_english(tmp_path):
+    (tmp_path / "song.lrc").write_text("[00:01.00]猫がいる\n[00:01.00]有一只猫\n[00:05.00]歩く\n[00:05.00]Walking\n", "utf-8")
+    rig = Rig()
+    [res] = rig.run([tmp_path / "song.lrc"])
+    out = (tmp_path / "song.ja-en.lrc").read_text("utf-8")
+    assert "有一只猫" not in out and "Walking" in out
+    assert res.sources[TrackKind.EN] == "published (1/2 captions from song.lrc)"
+    assert any("not English" in w for w in rig.ui.warnings)
+
+
+@pytest.mark.parametrize("name", ["song.lrc", "song.ja.srt"])
+def test_lrc_english_is_used_when_the_txt_matches_nothing(tmp_path, name):
+    (tmp_path / "song.lrc").write_text("[00:00.00]猫がいる\n[00:00.00]A cat\n", "utf-8")
+    (tmp_path / "song.txt").write_text("全然違う歌詞\nUnrelated\n", "utf-8")
+    srt(tmp_path, ("猫がいる",))
+    rig = Rig()
+    [res] = rig.run([tmp_path / name])
+    assert res.sources[TrackKind.EN] == "published (1/1 captions from song.lrc)"
+    assert rig.ollama.translate_calls == []
+    assert not any("used instead" in w for w in rig.ui.warnings)
+
+
+@pytest.mark.parametrize("marks", ["none", "notes", "italic"])
+def test_captions_without_words_are_written_exactly_as_they_were(tmp_path, marks):
+    src = srt(tmp_path, ("こんにちは", "", "♪", "10\n20"))
+    Rig().run([src], music=True, lyric_marks=marks)
+    got = [c.text for c in parse_srt((tmp_path / "song.ja-en.srt").read_text("utf-8"))]
+    assert got[1:] == ["", "♪", "10\n20"]
+
+
+def test_the_report_says_which_english_won(tmp_path):
+    (tmp_path / "song.lrc").write_text("[00:00.00]猫がいる\n[00:00.00]From lrc\n", "utf-8")
+    (tmp_path / "song.txt").write_text("猫がいる\nFrom txt\n", "utf-8")
+    rig = Rig()
+    rig.run([tmp_path / "song.lrc"])
+    assert "From txt" in (tmp_path / "song.ja-en.lrc").read_text("utf-8")
+    assert any("song.txt used instead of the English lines in song.lrc" in w for w in rig.ui.warnings)

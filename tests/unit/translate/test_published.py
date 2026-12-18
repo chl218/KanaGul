@@ -41,9 +41,8 @@ def test_embedded_english_is_the_last_choice(tmp_path):
     lrc.write_text("[00:01.00]猫がいる\n[00:01.00]Lrc\n", "utf-8")
     assert find_published(doc_of(lrc), None).per_caption == ["Lrc"]
     (tmp_path / "song.txt").write_text("猫がいる\nTxt\n", "utf-8")
-    doc = doc_of(lrc)
-    assert find_published(doc, None).name == "song.txt"
-    assert any("song.txt" in w and "instead" in w for w in doc.warnings)
+    pub = find_published(doc_of(lrc), None)
+    assert (pub.name, pub.fallback.name, pub.fallback.fallback) == ("song.txt", "song.lrc", None)
 
 
 def test_lrc_english_for_captions_that_are_not_its_lines_is_matched_by_native_text(tmp_path):

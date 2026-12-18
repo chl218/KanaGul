@@ -64,6 +64,22 @@ def is_latin_char(ch: str) -> bool:
     return ch.isalpha() and unicodedata.name(ch, "").startswith("LATIN")
 
 
+def has_words(text: str) -> bool:
+    """False for ♪, numbers, punctuation or nothing at all."""
+    return any(ch.isalpha() for ch in text)
+
+
+def has_native_letters(text: str) -> bool:
+    """Any letter that is not Latin: kana, Hangul, Han and so on."""
+    return any(ch.isalpha() and not is_latin_char(ch) for ch in text)
+
+
+def reads_as_english(text: str) -> bool:
+    """At least as many Latin letters as others, so "The word 猫" does and "Baby、愛してる" does not."""
+    latin = sum(ch.isalpha() and is_latin_char(ch) for ch in text)
+    return latin >= sum(ch.isalpha() and not is_latin_char(ch) for ch in text)
+
+
 def normalize_for_match(text: str) -> str:
     """Casefolded text without whitespace, punctuation (P*) or symbols (S*).
 

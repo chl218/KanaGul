@@ -476,3 +476,9 @@ def test_native_srt_is_kept_when_a_later_stage_crashes(tmp_path, monkeypatch):
     [res] = Rig().run([media(tmp_path)])
     assert res.status == "failed" and "boom" in res.message
     assert (tmp_path / "song.ja.srt").exists() and "boom" in report(tmp_path)
+
+
+def test_chinese_lines_in_a_japanese_lrc_are_not_called_english(tmp_path):
+    (tmp_path / "song.lrc").write_text("[00:00.00]こんにちは\n[00:00.00]你好\n", encoding="utf-8")
+    Rig().run([media(tmp_path)])
+    assert "published English" not in report(tmp_path)

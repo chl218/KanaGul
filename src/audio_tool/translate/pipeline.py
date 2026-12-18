@@ -19,6 +19,7 @@ from typing import Literal, Protocol
 from audio_tool.common.models import Caption, Flag, Lang, TrackKind
 from audio_tool.common.progress import FileResult, Status, UiLike
 from audio_tool.common.report import write_report
+from audio_tool.common.text import has_words
 from audio_tool.translate.check import check_translations
 from audio_tool.translate.config import DEFAULT_CHECK_LLM, DEFAULT_LLM
 from audio_tool.translate.documents import (
@@ -100,6 +101,7 @@ class _Job:
     english: list[str] = field(default_factory=list)
     from_file: list[bool] = field(default_factory=list)
     source: str = ""
+    published_name: str = ""  # the file the English came from
     used_llm: bool = False
     checked: bool = False
     flags: list[Flag] = field(default_factory=list)
@@ -122,10 +124,6 @@ class _Runtime:
 def _warn(job: _Job, rt: _Runtime, message: str) -> None:
     job.warnings.append(message)
     rt.ui.warn(f"{job.path.name}: {message}")
-
-
-def _has_words(text: str) -> bool:
-    return any(ch.isalpha() for ch in text)
 
 
 # ------------------------------------------------------------------ stages
@@ -152,14 +150,21 @@ def _lyric_english(job: _Job, rt: _Runtime, pub: Published | None, known: list[s
     """English for lyric lines, or with no published file: the file's lines where they pair up,
     the model's for the rest."""
     doc = job.document
-    if pub is not None:
+    while pub is not None:
         paired, flag = pair_lyric_lines(doc, pub)
         if flag is not None:
             job.flags.append(flag)
             _warn(job, rt, f"{flag.reason.value}: {flag.detail}")
-        for i, line in enumerate(paired or []):
+        if paired is None:  # nothing fits: try the next place that has English
+            pub = pub.fallback
+            continue
+        job.published_name = pub.name
+        if pub.fallback is not None:
+            _warn(job, rt, f"{pub.name} used instead of the English lines in {pub.fallback.name}")
+        for i, line in enumerate(paired):
             if line and known[i] is None:
                 known[i], job.from_file[i] = line, True
+        break
     if all(known):
         return [k or "" for k in known]
     job.used_llm = True
@@ -203,16 +208,17 @@ def _stage_english(job: _Job, rt: _Runtime) -> None:
     pub = find_published(doc, opts.translation)
     job.from_file = [False] * len(doc.captions)
     # Captions without words (♪, numbers, nothing at all) are kept and never sent; " " stands for an empty one.
-    known: list[str | None] = [None if _has_words(c.text) else c.text or " " for c in doc.captions]
+    known: list[str | None] = [None if has_words(c.text) else c.text or " " for c in doc.captions]
     if pub is not None and not doc.lyric_lines:
+        job.published_name = pub.name
         texts = _matched_english(job, rt, pub, known)
     else:
         texts = _lyric_english(job, rt, pub, known)
-    job.english = [t if _has_words(c.text) else c.text for c, t in zip(doc.captions, texts)]
+    job.english = [t if has_words(c.text) else c.text for c, t in zip(doc.captions, texts)]
     for message in doc.warnings:
         _warn(job, rt, message)
     used = sum(job.from_file)
-    job.source = f"published ({used}/{len(doc.captions)} captions from {pub.name})" if pub and used else "generated"
+    job.source = f"published ({used}/{len(doc.captions)} captions from {job.published_name})" if used else "generated"
     job.flags += reading_speed_flags(doc.captions, english_captions(doc, job.english))
     target = output_path(doc, opts.out)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -221,7 +227,7 @@ def _stage_english(job: _Job, rt: _Runtime) -> None:
 
 def _stage_check(job: _Job, rt: _Runtime) -> None:
     doc = job.document
-    skip = {n for n, (c, used) in enumerate(zip(doc.captions, job.from_file), start=1) if used or not _has_words(c.text)}
+    skip = {n for n, (c, used) in enumerate(zip(doc.captions, job.from_file), start=1) if used or not has_words(c.text)}
     if len(skip) == len(doc.captions):
         return
     job.flags += check_translations(

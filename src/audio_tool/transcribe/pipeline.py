@@ -31,7 +31,7 @@ from audio_tool.transcribe.guard import apply_guard, lrc_silence_flags
 from audio_tool.common.lrc import LrcLine, parse_lrc
 from audio_tool.common.pairing import pair_by_native
 from audio_tool.common.models import LANGS, Caption, Flag, FlagReason, Lang, TrackKind, track_suffixes
-from audio_tool.common.text import normalize_native
+from audio_tool.common.text import normalize_native, reads_as_english
 from audio_tool.transcribe.romanize import romanize
 from audio_tool.common.scripts import detect_text_language
 from audio_tool.common.text import wrap_text
@@ -284,7 +284,7 @@ def _read_lyrics(job: FileJob, rt: _Runtime, path: Path) -> None:
         for w in result.warnings:
             _warn(job, rt, f"{path.name}: {w}")
         roman = [line.roman for line in result.lines]
-        has_english = any(line.translation for line in result.lines)
+        has_english = any(line.translation and reads_as_english(line.translation) for line in result.lines)
         source = "lrc-embedded"
     else:
         if (pairs := split_bilingual_txt(path)) is not None:

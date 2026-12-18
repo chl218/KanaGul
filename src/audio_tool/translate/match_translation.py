@@ -20,9 +20,8 @@ from typing import Literal
 from audio_tool.translate.config import MATCH_MARGIN, MATCH_NATIVE_SIM, STANZA_GAP_S
 from audio_tool.common.models import Caption, Flag, FlagReason, Lang, TrackKind
 from audio_tool.translate.ollama_client import ChatClient, OllamaUnavailable
-from audio_tool.common.scripts import is_latin_only
 from audio_tool.common.sources import read_lines, split_bilingual_txt, split_trilingual_txt
-from audio_tool.common.text import normalize_for_match
+from audio_tool.common.text import has_native_letters, normalize_for_match
 from audio_tool.translate.translator import plan_groups
 
 _LANG_NAMES = {"en": "English", "ja": "Japanese", "ko": "Korean", "zh": "Chinese", "yue": "Cantonese"}
@@ -42,7 +41,7 @@ class MatchOutcome:
 
 
 def split_published(lines: list[str]) -> tuple[list[str], dict[int, str]]:
-    """English lines (Latin-only) and native lines keyed by the English line they belong to.
+    """English lines (no native letters) and native lines keyed by the English line they belong to.
 
     A native line belongs to the English line after it (the bilingual layout); a native
     line with no English line after it belongs to the one before, if that has none yet.
@@ -52,7 +51,7 @@ def split_published(lines: list[str]) -> tuple[list[str], dict[int, str]]:
     natives: dict[int, str] = {}
     pending: str | None = None
     for line in lines:
-        if is_latin_only(line):
+        if not has_native_letters(line):
             if pending is not None:
                 natives[len(english)] = pending
                 pending = None

@@ -21,7 +21,7 @@ from audio_tool.common.sources import (
     text_blocks,
 )
 from audio_tool.common.srt import apply_lyric_marks, format_timestamp, parse_srt, write_srt
-from audio_tool.common.text import normalize_for_match, normalize_native, unwrap_text, wrap_text
+from audio_tool.common.text import has_words, normalize_for_match, normalize_native, reads_as_english, unwrap_text, wrap_text
 from audio_tool.translate.config import STANZA_GAP_S
 
 # An SRT's gaps were shortened by the lead and the linger when it was written, and each end is
@@ -62,7 +62,10 @@ class Lyrics:
 
 def _read_lrc(path: Path) -> Lyrics:
     result = parse_lrc("\n".join(read_lines(path)), None)
-    english = [line.translation for line in result.lines]
+    english = [t if (t := line.translation) and reads_as_english(t) else None for line in result.lines]
+    other = sum(1 for line, e in zip(result.lines, english) if line.translation and e is None)
+    if other:
+        result.warnings.append(f"{path.name}: {other} translation lines ignored because they are not English")
     captions = [Caption(line.start, line.end, line.text) for line in result.lines]
     return Lyrics(captions, english if any(english) else None, [], result.warnings)
 
@@ -127,7 +130,7 @@ def read_document(path: Path, *, lang: Lang | None, music: bool) -> Document:
             embedded=lyrics.english, stanza_sizes=lyrics.stanza_sizes, warnings=lyrics.warnings,
         )  # fmt: skip
 
-    captions = [Caption(c.start, c.end, unwrap_text(c.text, lang)) for c in captions]
+    captions = [Caption(c.start, c.end, unwrap_text(c.text, lang)) if has_words(c.text) else c for c in captions]
     doc = Document(path, base, "srt", lang, music, captions, stanza_gap=_SRT_STANZA_GAP_S)
     beside = find_sidecars(base).lyrics
     if beside is not None:

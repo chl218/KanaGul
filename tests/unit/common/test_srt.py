@@ -1,3 +1,5 @@
+import pytest
+
 from audio_tool.common.models import Caption
 from audio_tool.common.srt import format_timestamp, parse_srt, render_srt, write_srt
 
@@ -70,3 +72,21 @@ def test_parse_srt_accepts_other_programs_files():
 def test_parse_srt_keeps_empty_captions():
     caps = [Caption(1.0, 2.0, "a"), Caption(3.0, 4.0, ""), Caption(5.0, 6.0, "b")]
     assert parse_srt(render_srt(caps)) == caps
+
+
+@pytest.mark.parametrize("gap", ["\n \n", "\n\n \n", "\n\t\n\n", "\n \n \n"])
+def test_separator_lines_holding_spaces_still_separate(gap):
+    one = "1\n00:00:01,000 --> 00:00:02,000\n猫"
+    two = "2\n00:00:03,000 --> 00:00:04,000\n犬"
+    assert [c.text for c in parse_srt(one + gap + two + "\n")] == ["猫", "犬"]
+
+
+def test_a_line_of_spaces_inside_a_caption_is_kept():
+    text = "1\n00:00:01,000 --> 00:00:02,000\n猫\n \n犬\n"
+    assert [c.text for c in parse_srt(text)] == ["猫\n \n犬"]
+
+
+def test_captions_run_together_are_an_error_not_one_caption():
+    text = "1\n00:00:01,000 --> 00:00:02,000\n猫\n2\n00:00:03,000 --> 00:00:04,000\n犬\n"
+    with pytest.raises(ValueError, match="blank line"):
+        parse_srt(text)
