@@ -1,6 +1,8 @@
 """ffmpeg / ffprobe wrappers. Always argument lists, never a shell."""
 
 import subprocess
+import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -26,8 +28,11 @@ def _ffprobe(src: Path, entries: str, *select: str) -> str:
     return proc.stdout.decode("utf-8", "replace").strip()
 
 
-def probe_duration(src: Path) -> float:
-    """Duration in seconds of the first audio stream; MediaError if none or zero."""
+def duration_if_known(src: Path) -> float | None:
+    """Duration in seconds of the first audio stream, or None if the file does not record one.
+
+    MediaError if there is no audio stream, or ffprobe cannot read the file.
+    """
     stream = _ffprobe(src, "stream=duration", "-select_streams", "a:0")
     if not stream:  # no audio stream at all (the container may still have a duration)
         raise MediaError(f"{src.name}: no audio stream")
@@ -36,23 +41,66 @@ def probe_duration(src: Path) -> float:
     try:
         seconds = float(stream)
     except ValueError:
-        seconds = 0.0
-    if seconds <= 0:
+        return None
+    return seconds if seconds > 0 else None
+
+
+def probe_duration(src: Path) -> float:
+    """Duration in seconds of the first audio stream; MediaError if none or zero."""
+    seconds = duration_if_known(src)
+    if seconds is None:
         raise MediaError(f"{src.name}: audio has zero or unknown duration")
     return seconds
 
 
-def extract_audio(src: Path, dst: Path, rate: int, channels: int) -> Path:
-    """Decode the first audio stream to 16-bit PCM WAV at the given rate."""
+def _run_with_progress(args: list[str], on_progress: Callable[[float], None]) -> tuple[int, bytes]:
+    """Run ffmpeg, passing on the seconds of audio written so far. Returns its exit code and stderr."""
+    # stderr goes to a file: nobody reads it while ffmpeg runs, and a full pipe would hang it.
+    with tempfile.TemporaryFile() as err:
+        with subprocess.Popen(
+            [args[0], "-progress", "pipe:1", "-nostats", *args[1:]], stdout=subprocess.PIPE, stderr=err
+        ) as proc:
+            assert proc.stdout is not None
+            try:
+                done = 0.0
+                for line in proc.stdout:
+                    key, _, value = line.decode("ascii", "replace").strip().partition("=")
+                    if key == "out_time_us" and value.isdigit():  # "N/A" until the first packet
+                        done = max(done, int(value) / 1e6)
+                        on_progress(done)
+            except BaseException:  # also Ctrl+C: never leave ffmpeg running
+                proc.kill()
+                raise
+        err.seek(0)
+        return proc.returncode, err.read()
+
+
+def extract_audio(
+    src: Path,
+    dst: Path,
+    rate: int | None,
+    channels: int | None,
+    on_progress: Callable[[float], None] | None = None,
+) -> Path:
+    """Decode the first audio stream to 16-bit PCM WAV.
+
+    `rate` and `channels` of None keep the source's. `on_progress` gets the seconds done so far.
+    """
+    shape = [] if channels is None else ["-ac", str(channels)]
+    shape += [] if rate is None else ["-ar", str(rate)]
     args = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(src), "-map", "0:a:0", "-vn",
-        "-ac", str(channels), "-ar", str(rate), "-c:a", "pcm_s16le", str(dst),
+        *shape, "-c:a", "pcm_s16le", str(dst),
     ]  # fmt: skip
     try:
-        proc = subprocess.run(args, capture_output=True, check=False)
+        if on_progress is None:
+            proc = subprocess.run(args, capture_output=True, check=False)
+            code, err = proc.returncode, proc.stderr
+        else:
+            code, err = _run_with_progress(args, on_progress)
     except OSError as e:
         raise MediaError(f"{src.name}: cannot run ffmpeg ({e})") from e
-    if proc.returncode != 0:
-        raise MediaError(f"{src.name}: ffmpeg failed: {_tail(proc.stderr)}")
+    if code != 0:
+        raise MediaError(f"{src.name}: ffmpeg failed: {_tail(err)}")
     return dst

@@ -72,13 +72,22 @@ class TranscriberLike(Protocol):
 
 
 class SeparatorLike(Protocol):
-    def separate(self, wav44: Path, out_dir: Path) -> Path: ...
+    def separate(
+        self, wav44: Path, out_dir: Path, on_progress: Callable[[float], None] | None = None
+    ) -> Path: ...
     def close(self) -> None: ...
 
 
 class AudioLike(Protocol):
     def probe_duration(self, src: Path) -> float: ...
-    def extract_audio(self, src: Path, dst: Path, rate: int, channels: int) -> Path: ...
+    def extract_audio(
+        self,
+        src: Path,
+        dst: Path,
+        rate: int | None,
+        channels: int | None,
+        on_progress: Callable[[float], None] | None = None,
+    ) -> Path: ...
 
 
 @runtime_checkable
@@ -341,13 +350,23 @@ def _stage_prepare(job: FileJob, rt: _Runtime) -> None:
         job.pub_roman = _Published(list(read_lines(roman_path)), "published", roman_path.name, exact=True)
 
 
+def _progress(job: FileJob, rt: _Runtime, part: int = 0, parts: int = 1) -> Callable[[float], None]:
+    """Reports seconds of the media done, for one of `parts` equal passes over it."""
+
+    def report(seconds: float) -> None:
+        rt.ui.progress(job.media, (part * job.duration + min(seconds, job.duration)) / parts, job.duration)
+
+    return report
+
+
 def _stage_audio(job: FileJob, rt: _Runtime) -> None:
     job.tmp = tempfile.TemporaryDirectory(prefix="audio-tool-")
     root = Path(job.tmp.name)
     audio = rt.engines.audio
-    job.wav16 = audio.extract_audio(job.media, root / "audio16.wav", 16000, 1)
+    passes = 2 if job.music else 1
+    job.wav16 = audio.extract_audio(job.media, root / "audio16.wav", 16000, 1, _progress(job, rt, 0, passes))
     if job.music:
-        job.wav44 = audio.extract_audio(job.media, root / "audio44.wav", 44100, 2)
+        job.wav44 = audio.extract_audio(job.media, root / "audio44.wav", 44100, 2, _progress(job, rt, 1, passes))
 
 
 def _stage_separate(job: FileJob, rt: _Runtime) -> None:
@@ -355,7 +374,7 @@ def _stage_separate(job: FileJob, rt: _Runtime) -> None:
         return
     assert job.tmp is not None and job.wav44 is not None
     root = Path(job.tmp.name)
-    vocals = rt.separator().separate(job.wav44, root / "separated")
+    vocals = rt.separator().separate(job.wav44, root / "separated", _progress(job, rt))
     job.vocals16 = rt.engines.audio.extract_audio(vocals, root / "vocals16.wav", 16000, 1)
     job.energy = rt.engines.energy_factory(job.vocals16)
     for big in (job.wav44, vocals):  # free disk early; the 16 kHz vocals are all that is left to read

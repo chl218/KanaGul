@@ -11,6 +11,7 @@ import gc
 import math
 import random
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -121,8 +122,13 @@ class VocalSeparator:
             raise RuntimeError("VocalSeparator is closed")
         return self._model
 
-    def separate(self, wav44: Path, out_dir: Path) -> Path:
-        """Write `out_dir/vocals.wav` (44.1 kHz stereo float) for a 44.1 kHz WAV."""
+    def separate(
+        self, wav44: Path, out_dir: Path, on_progress: Callable[[float], None] | None = None
+    ) -> Path:
+        """Write `out_dir/vocals.wav` (44.1 kHz stereo float) for a 44.1 kHz WAV.
+
+        `on_progress` gets the seconds done so far; the last call is the file's length.
+        """
         import soundfile as sf
 
         model = self._loaded()
@@ -142,18 +148,35 @@ class VocalSeparator:
             rng_state = random.getstate()
             random.seed(DEMUCS_SEED)
             try:
-                self._write_vocals(src, dst, model, stem, mean, std)
+                self._write_vocals(src, dst, model, stem, mean, std, on_progress)
             finally:
                 random.setstate(rng_state)
         return dst
 
-    def _write_vocals(self, src: Any, dst: Path, model: Any, stem: int, mean: float, std: float) -> None:
+    def _write_vocals(
+        self,
+        src: Any,
+        dst: Path,
+        model: Any,
+        stem: int,
+        mean: float,
+        std: float,
+        on_progress: Callable[[float], None] | None,
+    ) -> None:
         import numpy as np
         import soundfile as sf
         from demucs.apply import apply_model
 
         torch = self._torch
         rate = model.samplerate
+        done = 0.0
+
+        def report(seconds: float) -> None:
+            nonlocal done
+            if on_progress is not None and seconds > done:
+                done = seconds
+                on_progress(seconds)
+
         with sf.SoundFile(str(dst), "w", samplerate=rate, channels=2, subtype="FLOAT") as out:
             for read_start, read_end, keep_start, keep_end in blocks(
                 src.frames, self._block_s * rate, _CONTEXT_S * rate
@@ -162,15 +185,25 @@ class VocalSeparator:
                 pcm = src.read(read_end - read_start, dtype="float32", always_2d=True)
                 if pcm.shape[1] == 1:
                     pcm = np.repeat(pcm, 2, axis=1)
+
+                def segment_done(info: dict, start=keep_start, end=keep_end, length=len(pcm)) -> None:
+                    # Offsets count from the start of the segment, so this runs a few seconds
+                    # behind. Demucs's random shift can put the last one past the end.
+                    if info["state"] == "end":
+                        report((start + (end - start) * min(1.0, info["segment_offset"] / length)) / rate)
+
                 mix = (torch.from_numpy(np.ascontiguousarray(pcm.T)) - mean) / std
                 with torch.inference_mode():
                     # mix stays on the CPU; apply_model moves one ~8 s chunk at a time
                     # to the device, so VRAM use does not grow with the input length.
-                    sources = apply_model(model, mix[None], device=self._device, split=True, progress=False)
+                    sources = apply_model(
+                        model, mix[None], device=self._device, split=True, progress=False, callback=segment_done
+                    )
                 vocals = sources[0, stem] * std + mean
                 del sources
                 keep = vocals[:, keep_start - read_start : keep_end - read_start]
                 out.write(np.ascontiguousarray(keep.T.numpy()))
+                report(keep_end / rate)
 
     def close(self) -> None:
         """Release the model and its VRAM. Safe to call more than once."""

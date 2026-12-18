@@ -26,8 +26,11 @@ class FakeAudio:
             raise d
         return d
 
-    def extract_audio(self, src, dst, rate, channels):
+    def extract_audio(self, src, dst, rate, channels, on_progress=None):
         self.dsts.append(dst)
+        if on_progress:
+            for done in (30.0, 60.5):  # ffmpeg can run a little past the recorded length
+                on_progress(done)
         return dst
 
 
@@ -70,7 +73,10 @@ class FakeSeparator:
     def __init__(self):
         self.closed = False
 
-    def separate(self, wav44, out_dir):
+    def separate(self, wav44, out_dir, on_progress=None):
+        if on_progress:
+            for done in (30.0, 60.5):
+                on_progress(done)
         return out_dir / "vocals.wav"
 
     def close(self):
@@ -136,6 +142,7 @@ class FakeUi:
         self.warnings: list[str] = []
         self.finished = []
         self.stages: list[str] = []
+        self.progressed: list[tuple[str, float, float]] = []  # (stage, done, total)
 
     def file_start(self, media, index, total):
         pass
@@ -144,7 +151,7 @@ class FakeUi:
         self.stages.append(name)
 
     def progress(self, media, done, total):
-        pass
+        self.progressed.append((self.stages[-1], done, total))
 
     def file_finish(self, result):
         self.finished.append(result)

@@ -482,3 +482,17 @@ def test_chinese_lines_in_a_japanese_lrc_are_not_called_english(tmp_path):
     (tmp_path / "song.lrc").write_text("[00:00.00]こんにちは\n[00:00.00]你好\n", encoding="utf-8")
     Rig().run([media(tmp_path)])
     assert "published English" not in report(tmp_path)
+
+
+def test_transcribe_reports_progress_for_audio_and_separation(tmp_path):
+    rig = Rig()
+    rig.run([media(tmp_path)], music=True)
+    by_stage = {s: [(d, t) for name, d, t in rig.ui.progressed if name == s] for s in ("audio", "separate")}
+    assert by_stage["audio"] == [(15.0, 60.0), (30.0, 60.0), (45.0, 60.0), (60.0, 60.0)]  # two extractions, half each
+    assert by_stage["separate"] == [(30.0, 60.0), (60.0, 60.0)]
+
+
+def test_speech_audio_progress_is_one_extraction(tmp_path):
+    rig = Rig()
+    rig.run([media(tmp_path)])
+    assert [(d, t) for name, d, t in rig.ui.progressed if name == "audio"] == [(30.0, 60.0), (60.0, 60.0)]

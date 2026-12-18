@@ -126,3 +126,27 @@ def test_separation_leaves_the_global_rng_alone(tmp_path):
     with warnings_off():
         sep.separate(src, tmp_path / "out")
     assert random.random() == expected
+
+
+def test_separation_progress_rises_to_the_end(tmp_path, monkeypatch):
+    """Three blocks; the stand-in model reports its segments the way Demucs does, shift included."""
+    import demucs.apply
+
+    def apply_model(model, mix, callback=None, **kw):
+        length = mix.shape[-1]
+        for offset in range(0, length + RATE // 2, RATE // 2):
+            for state in ("start", "end"):
+                callback({"segment_offset": offset, "state": state})
+        return torch.zeros(1, 4, 2, length)
+
+    monkeypatch.setattr(demucs.apply, "apply_model", apply_model)
+    sep = _tiny_separator()
+    sep._block_s = 5
+    src = wav(tmp_path / "mix.wav", sine(12.5, 0.3))
+    seen = []
+    sep.separate(src, tmp_path / "out", seen.append)
+    assert seen == sorted(seen)
+    assert seen[-1] == 12.5
+    assert {5.0, 10.0} <= set(seen)  # the end of each block
+    assert len(set(seen)) > 10  # and steps inside them
+    sep.separate(src, tmp_path / "again")  # nobody listening: still fine
