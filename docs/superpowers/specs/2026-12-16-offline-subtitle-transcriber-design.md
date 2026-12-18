@@ -300,7 +300,7 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - Written for every input, even when nothing is flagged, so the user knows the check ran. Plain UTF-8 text. It starts with the sources used per track (transcribed / lyrics / lrc / published / generated) and the models used.
 - Then one entry per flagged caption: timestamp (`HH:MM:SS,mmm`), track, reason, and the caption's text (native, plus English when relevant). Entries are sorted by time.
 - Reasons:
-  - low-confidence transcription (Whisper's per-segment confidence below a threshold)
+  - low-confidence transcription (Whisper's per-segment confidence below a threshold: `avg_logprob` below **-1.0** for speech and below **-0.75** in song mode. Songs decode without previous-text conditioning, which keeps their `avg_logprob` near -0.2 on clean vocals, so -1.0 never fired on the four samples; every segment below -0.75 there had a local character error rate of 0.5 or more. Measured 2026-12-17.)
   - caption dropped by the hallucination guard (time noted, text included)
   - lyric line placed with low confidence
   - `.lrc` caption over near-silent vocals

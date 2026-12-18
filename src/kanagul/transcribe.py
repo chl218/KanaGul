@@ -214,12 +214,14 @@ def words_from_segments(segments: Sequence[Any]) -> list[Word]:
     return out
 
 
-def low_conf_spans(segments: Sequence[Any]) -> list[tuple[float, float, str]]:
-    """(start, end, text) of each segment whose avg_logprob is below LOW_CONF_LOGPROB."""
+def low_conf_spans(
+    segments: Sequence[Any], threshold: float = LOW_CONF_LOGPROB
+) -> list[tuple[float, float, str]]:
+    """(start, end, text) of each segment whose avg_logprob is below `threshold`."""
     return [
         (s.start, s.end, s.text.strip())
         for s in segments
-        if s.avg_logprob is not None and s.avg_logprob < LOW_CONF_LOGPROB
+        if s.avg_logprob is not None and s.avg_logprob < threshold
     ]
 
 
@@ -315,6 +317,7 @@ class Transcriber:
         vad: bool,
         on_progress: Callable[[float], None],
         condition_on_previous_text: bool = True,
+        low_conf_logprob: float = LOW_CONF_LOGPROB,
     ) -> Transcript:
         model = self._loaded()
         audio = _read_wav(wav16)
@@ -331,7 +334,7 @@ class Transcriber:
         )
         progress.finish()
         segments = result.segments
-        return Transcript(lang, words_from_segments(segments), low_conf_spans(segments))
+        return Transcript(lang, words_from_segments(segments), low_conf_spans(segments, low_conf_logprob))
 
     def align(self, wav16: Path, lines: list[str], lang: Lang) -> list[AlignedLine | None]:
         model = self._loaded()

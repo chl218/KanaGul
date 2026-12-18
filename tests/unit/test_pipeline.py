@@ -43,13 +43,15 @@ class FakeTranscriber:
         self.detect_calls = 0
         self.align_calls: list[list[str]] = []
         self.condition_calls: list[bool] = []
+        self.threshold_calls: list[float | None] = []
 
     def detect_language(self, wav16):
         self.detect_calls += 1
         return self.lang
 
-    def transcribe(self, wav16, lang, vad, on_progress, condition_on_previous_text=True):
+    def transcribe(self, wav16, lang, vad, on_progress, condition_on_previous_text=True, low_conf_logprob=None):
         self.condition_calls.append(condition_on_previous_text)
+        self.threshold_calls.append(low_conf_logprob)
         self.events.append("transcribe")
         on_progress(1.0)
         return Transcript(lang, list(self.words), [(2.0, 3.0, "世界")])
@@ -522,6 +524,15 @@ def test_music_job_transcribes_without_previous_text_conditioning(tmp_path):
     tr = FakeTranscriber([])
     Rig(transcriber=tr).run([media(tmp_path)], music=True)
     assert tr.condition_calls == [False]
+
+
+def test_low_confidence_threshold_depends_on_the_mode(tmp_path):
+    from kanagul.config import LOW_CONF_LOGPROB, LOW_CONF_LOGPROB_MUSIC
+
+    tr = FakeTranscriber([])
+    Rig(transcriber=tr).run([media(tmp_path)], music=True)
+    Rig(transcriber=tr).run([media(tmp_path, "talk.mp3")])
+    assert tr.threshold_calls == [LOW_CONF_LOGPROB_MUSIC, LOW_CONF_LOGPROB]
 
 
 def test_speech_job_keeps_previous_text_conditioning(tmp_path):

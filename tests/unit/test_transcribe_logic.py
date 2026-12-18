@@ -327,3 +327,18 @@ def test_read_wav_rejects_other_rates(tmp_path):
     path = _write_wav(tmp_path / "t.wav", 10, rate=44100)
     with pytest.raises(ValueError, match="t.wav"):
         _read_wav(path)
+
+
+def test_low_conf_spans_takes_the_threshold_it_is_given():
+    segs = [
+        _seg(0, 1, [], text="bad", avg_logprob=-0.8),
+        _seg(1, 2, [], text="fine", avg_logprob=-0.3),
+    ]
+    assert low_conf_spans(segs) == []  # above the speech threshold of -1.0
+    assert low_conf_spans(segs, -0.75) == [(0, 1, "bad")]
+
+
+def test_song_threshold_is_tighter_than_speech():
+    from kanagul.config import LOW_CONF_LOGPROB_MUSIC
+
+    assert LOW_CONF_LOGPROB < LOW_CONF_LOGPROB_MUSIC < 0

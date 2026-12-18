@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from kanagul.config import (
+    LOW_CONF_LOGPROB,
+    LOW_CONF_LOGPROB_MUSIC,
     MAX_CAPTION_MUSIC_S,
     MAX_CHARS_LATIN,
     MAX_LINES_DERIVED,
@@ -67,6 +69,7 @@ class TranscriberLike(Protocol):
         vad: bool,
         on_progress: Callable[[float], None],
         condition_on_previous_text: bool = True,
+        low_conf_logprob: float = LOW_CONF_LOGPROB,
     ) -> Transcript: ...
     def align(self, wav16: Path, lines: list[str], lang: Lang) -> list[AlignedLine | None]: ...
     def close(self) -> None: ...
@@ -524,6 +527,7 @@ def _transcribed_captions(job: FileJob, rt: _Runtime) -> Lang:
         not job.music,
         lambda s: rt.ui.progress(media, s, duration),
         condition_on_previous_text=not job.music,
+        low_conf_logprob=LOW_CONF_LOGPROB_MUSIC if job.music else LOW_CONF_LOGPROB,
     )
     lang = transcript.lang
     if job.music and isinstance(job.energy, OnsetSource):
