@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from audio_tool.transcribe import config
+from audio_tool.common import config
 from audio_tool.cli import main
 
 

@@ -8,7 +8,7 @@ from fakes import InstalledModels
 
 from audio_tool import cli
 from audio_tool.cli import main
-from audio_tool.transcribe import model_store
+from audio_tool.common import model_store
 
 
 @pytest.fixture

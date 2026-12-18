@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from fakes import FakeAudio, FakeSeparator, FakeTranscriber, FakeUi, media, srt_blocks, texts, timing_lines
-from audio_tool.transcribe.audio import MediaError
+from audio_tool.common.audio import MediaError
 from audio_tool.common.config import LEAD_S, LINGER_S, MAX_CAPTION_MUSIC_S
 from audio_tool.common.models import Word, TrackKind
 from audio_tool.transcribe.pipeline import Engines, RunOptions, existing_outputs, run

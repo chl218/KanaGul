@@ -99,8 +99,8 @@ def _download_progress(name: str):
 def _setup(args: argparse.Namespace) -> int:
     import httpx
 
-    from audio_tool.transcribe import model_store
-    from audio_tool.transcribe.cli import SETUP_HINT, ffmpeg_problem
+    from audio_tool.common import model_store
+    from audio_tool.common.preflight import SETUP_HINT, ffmpeg_problem
     from audio_tool.translate.cli import has_model, ollama_client
     from audio_tool.translate.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, DEFAULT_OLLAMA_URL
     from audio_tool.translate.ollama_client import OllamaUnavailable

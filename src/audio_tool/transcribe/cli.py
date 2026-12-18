@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import time
 from pathlib import Path
 
+from audio_tool.common import model_store
 from audio_tool.common.cli_support import (
     EXIT_FAILED,
     EXIT_INTERRUPTED,
@@ -25,13 +25,12 @@ from audio_tool.common.cli_support import (
     UsageError,
     eprint,
 )
+from audio_tool.common.preflight import SETUP_HINT, ffmpeg_problem, hinted, model_present
 from audio_tool.common.progress import Ui
 from audio_tool.common.sources import InputError, expand_inputs, find_sidecars
 from audio_tool.common.srt import parse_timeline_start
-from audio_tool.transcribe import model_store
 from audio_tool.transcribe.config import DEFAULT_TIMELINE_START, DEFAULT_WHISPER
 
-SETUP_HINT = "run 'audio-tool setup'"
 _WHISPER_PREFIX = "whisper-"
 _DEMUCS = "htdemucs"
 
@@ -71,20 +70,6 @@ def build_parser() -> ToolParser:
 # ------------------------------------------------------------------ checks
 
 
-def model_present(name: str) -> bool:
-    """Cheap preflight: every file of the model exists. The SHA-256 check happens once,
-    in the engine constructor (model_store.ensure_present), not here."""
-    folder = model_store.model_path(name)
-    return all((folder / rel).is_file() for rel in model_store.MANIFESTS[name].files)
-
-
-def ffmpeg_problem() -> str | None:
-    missing = [t for t in ("ffmpeg", "ffprobe") if shutil.which(t) is None]
-    if missing:
-        return f"{' and '.join(missing)} not found on PATH. Install ffmpeg (e.g. 'winget install Gyan.FFmpeg') and reopen the terminal."
-    return None
-
-
 def _music_possible(args: argparse.Namespace, inputs: list[Path]) -> bool:
     return bool(args.music or args.lyrics or any(find_sidecars(m).lyrics for m in inputs))
 
@@ -92,35 +77,9 @@ def _music_possible(args: argparse.Namespace, inputs: list[Path]) -> bool:
 # ------------------------------------------------------------------ engines
 
 
-def _hinted(factory, failures: list[Exception]):
-    """Wrap an engine constructor (which hashes the model once).
-
-    A missing or corrupt model is remembered: later files re-raise the same error
-    without hashing 3 GB again, and `failures` lets run() exit 2. The message
-    always tells the user to run `audio-tool setup`.
-    """
-    remembered: list[Exception] = []
-
-    def build():
-        if remembered:
-            raise remembered[0]
-        try:
-            return factory()
-        except (model_store.ModelMissing, model_store.ModelCorrupt) as e:
-            message = str(e)
-            if "audio-tool setup" not in message:
-                message = f"{message}. Repair the model files: {SETUP_HINT}"
-            error = type(e)(message)
-            remembered.append(error)
-            failures.append(error)
-            raise error from e
-
-    return build
-
-
 def _build_engines(failures: list[Exception] | None = None):
     failures = [] if failures is None else failures
-    from audio_tool.transcribe import audio
+    from audio_tool.common import audio
     from audio_tool.transcribe.pipeline import Engines
 
     def transcriber():
@@ -129,18 +88,18 @@ def _build_engines(failures: list[Exception] | None = None):
         return Transcriber()
 
     def separator():
-        from audio_tool.transcribe.separate import VocalSeparator
+        from audio_tool.common.separate import VocalSeparator
 
         return VocalSeparator()
 
     def energy(path: Path):
-        from audio_tool.transcribe.separate import VocalEnergy
+        from audio_tool.transcribe.energy import VocalEnergy
 
         return VocalEnergy(path)  # callable as (start, end) -> dBFS, and has onsets()
 
     return Engines(
-        transcriber_factory=_hinted(transcriber, failures),
-        separator_factory=_hinted(separator, failures),
+        transcriber_factory=hinted(transcriber, failures),
+        separator_factory=hinted(separator, failures),
         energy_factory=energy,
         audio=audio,
     )

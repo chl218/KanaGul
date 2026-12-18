@@ -37,8 +37,8 @@ def clip(tmp_path_factory):
 def test_load_real_checkpoint_weights_only():
     import warnings
 
-    from audio_tool.transcribe import model_store
-    from audio_tool.transcribe.separate import _CHECKPOINT, load_demucs_safely
+    from audio_tool.common import model_store
+    from audio_tool.common.separate import _CHECKPOINT, load_demucs_safely
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -49,7 +49,8 @@ def test_load_real_checkpoint_weights_only():
 def test_separate_vocals_and_free_vram(clip, tmp_path):
     import torch
 
-    from audio_tool.transcribe.separate import VocalEnergy, VocalSeparator
+    from audio_tool.common.separate import VocalSeparator
+    from audio_tool.transcribe.energy import VocalEnergy
 
     torch.cuda.init()
     torch.cuda.synchronize()
@@ -97,7 +98,7 @@ def test_separate_vocals_and_free_vram(clip, tmp_path):
 
 
 def test_separator_rejects_wrong_rate(tmp_path):
-    from audio_tool.transcribe.separate import VocalSeparator
+    from audio_tool.common.separate import VocalSeparator
 
     wav = tmp_path / "16k.wav"
     subprocess.run(

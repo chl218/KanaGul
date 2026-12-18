@@ -1,8 +1,5 @@
 """Constants of the transcribe tool."""
 
-import os
-from pathlib import Path
-
 MAX_CHARS_CJK = 16
 MAX_LINES_NATIVE = 2
 MAX_EARLY_S = 0.1  # a caption may start at most this much early, never late
@@ -15,7 +12,6 @@ DEFAULT_TIMELINE_START = "01:00:00"  # a Resolve timeline's default start
 DEFAULT_WHISPER = "large-v3"
 
 SILENCE_DB = -45.0
-DEMUCS_SEED = 0  # Demucs's random time shift is seeded, so a re-run separates (and captions) the same
 
 # Song mode splits a caption where the vocals stem goes quiet and the voice comes
 # back in (2026-12-17 diagnosis).
@@ -30,11 +26,3 @@ LOW_CONF_LOGPROB = -1.0  # speech: a Whisper segment below this avg_logprob is f
 # every window below -0.75 had a local CER of 0.5 or more (5 of 152 segments); -1.0 flagged none.
 LOW_CONF_LOGPROB_MUSIC = -0.75
 LOW_ALIGN_CONF = 0.5
-
-
-def models_dir() -> Path:
-    """Model cache folder: $AUDIO_TOOL_HOME/models, else ~/.cache/audio-tool/models."""
-    home = os.environ.get("AUDIO_TOOL_HOME")
-    if home:
-        return Path(home) / "models"
-    return Path.home() / ".cache" / "audio-tool" / "models"

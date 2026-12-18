@@ -5,8 +5,8 @@ import sys
 import httpx
 import pytest
 
-from audio_tool.transcribe import gpu, model_store
-from audio_tool.transcribe.model_store import Manifest, ModelMissing
+from audio_tool.common import gpu, model_store
+from audio_tool.common.model_store import Manifest, ModelMissing
 
 
 def sha(data: bytes) -> str:

@@ -43,7 +43,7 @@ def _need_samples() -> None:
 
 def _need_cuda() -> None:
     try:
-        from audio_tool.transcribe import gpu
+        from audio_tool.common import gpu
 
         gpu.ensure_cuda_dlls()
         import torch

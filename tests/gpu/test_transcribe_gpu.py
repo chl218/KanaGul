@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from audio_tool.transcribe.audio import extract_audio
+from audio_tool.common.audio import extract_audio
 
 pytestmark = pytest.mark.gpu
 

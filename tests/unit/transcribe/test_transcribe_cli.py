@@ -1,12 +1,14 @@
 import os
+import shutil
 from pathlib import Path
 
 import pytest
 
 from audio_tool.cli import main
+from audio_tool.common import model_store
 from audio_tool.common.models import TrackKind
 from audio_tool.common.progress import FileResult
-from audio_tool.transcribe import cli, model_store
+from audio_tool.transcribe import cli
 
 
 def _result(media, status="ok"):
@@ -17,7 +19,7 @@ def _result(media, status="ok"):
 def env(monkeypatch, tmp_path):
     """Everything present and healthy; pipeline.run replaced by a recorder."""
     state = {"missing_models": set(), "runs": [], "status": "ok"}
-    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.setattr(cli, "model_present", lambda name: name not in state["missing_models"])
 
     def fake_run(inputs, opts, engines, ui):
@@ -68,7 +70,7 @@ def test_demucs_needed_only_when_music_possible(env, tmp_path, capsys):
 
 
 def test_missing_ffmpeg_exit_2(env, monkeypatch, capsys):
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     assert run(env["media"]) == 2
     assert "ffmpeg" in capsys.readouterr().err
 
@@ -154,33 +156,6 @@ def test_ctrl_c_exits_130(env, monkeypatch, capsys):
     assert "interrupted" in capsys.readouterr().err
 
 
-def test_engine_factory_remembers_a_missing_model_and_does_not_rehash(monkeypatch):
-    calls = []
-
-    def missing(*a, **k):
-        calls.append(1)
-        raise model_store.ModelMissing("Run 'audio-tool setup' \u2014 whisper-large-v3 not found")
-
-    monkeypatch.setattr("audio_tool.transcribe.engine.Transcriber", missing)
-    failures = []
-    engines = cli._build_engines(failures)
-    for _ in range(3):
-        with pytest.raises(model_store.ModelMissing) as e:
-            engines.transcriber_factory()
-    assert len(calls) == 1
-    assert str(e.value).count("audio-tool setup") == 1  # no doubled hint
-    assert len(failures) == 1
-
-
-def test_engine_factory_hints_setup_for_corrupt_model(monkeypatch):
-    def corrupt(*a, **k):
-        raise model_store.ModelCorrupt("whisper-large-v3: failed SHA-256 check: model.bin")
-
-    monkeypatch.setattr("audio_tool.transcribe.engine.Transcriber", corrupt)
-    with pytest.raises(model_store.ModelCorrupt, match="audio-tool setup"):
-        cli._build_engines().transcriber_factory()
-
-
 def test_model_failure_during_run_exits_2(env, monkeypatch, capsys):
     calls = []
 
@@ -205,17 +180,6 @@ def test_model_failure_during_run_exits_2(env, monkeypatch, capsys):
     assert "audio-tool setup" in capsys.readouterr().err
 
 
-def test_presence_check_does_not_hash(monkeypatch, tmp_path):
-    monkeypatch.setenv("AUDIO_TOOL_HOME", str(tmp_path))
-    monkeypatch.setattr(model_store, "verify", lambda name: pytest.fail("must not hash"))
-    assert cli.model_present("whisper-large-v3") is False
-    folder = model_store.model_path("whisper-large-v3")
-    folder.mkdir(parents=True)
-    for rel in model_store.MANIFESTS["whisper-large-v3"].files:
-        (folder / rel).write_bytes(b"x")
-    assert cli.model_present("whisper-large-v3") is True
-
-
 def test_energy_factory_returns_a_callable_over_time_spans(monkeypatch):
     class FakeEnergy:
         def __init__(self, path):
@@ -224,7 +188,7 @@ def test_energy_factory_returns_a_callable_over_time_spans(monkeypatch):
         def __call__(self, start, end):
             return -12.5
 
-    monkeypatch.setattr("audio_tool.transcribe.separate.VocalEnergy", FakeEnergy)
+    monkeypatch.setattr("audio_tool.transcribe.energy.VocalEnergy", FakeEnergy)
     energy = cli._build_engines().energy_factory(Path("vocals.wav"))
     assert energy(1.0, 2.0) == -12.5  # the pipeline and guard call energy(start, end)
 

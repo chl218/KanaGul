@@ -12,7 +12,7 @@ from pathlib import Path
 
 import httpx
 
-from audio_tool.transcribe import config
+from audio_tool.common import config
 
 
 class ModelMissing(Exception):

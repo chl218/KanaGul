@@ -83,7 +83,7 @@ class AudioLike(Protocol):
 
 @runtime_checkable
 class OnsetSource(Protocol):
-    """Where the voice comes back in after a quiet stretch (separate.VocalEnergy)."""
+    """Where the voice comes back in after a quiet stretch (energy.VocalEnergy)."""
 
     def onsets(self, threshold_db: float, quiet_s: float, window_s: float) -> list[float]: ...
 

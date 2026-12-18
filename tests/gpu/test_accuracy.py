@@ -23,7 +23,7 @@ SAMPLES = Path(__file__).resolve().parents[2] / "samples"
 
 def _need_environment() -> None:
     try:
-        from audio_tool.transcribe import gpu
+        from audio_tool.common import gpu
 
         gpu.ensure_cuda_dlls()
         import torch
