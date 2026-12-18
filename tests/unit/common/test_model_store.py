@@ -171,3 +171,10 @@ def test_ensure_cuda_dlls_adds_torch_lib(monkeypatch, tmp_path):
     # CTranslate2 loads cuBLAS with a plain LoadLibrary, which only searches PATH.
     parts = os.environ["PATH"].split(os.pathsep)
     assert sorted(parts[:2]) == sorted(expected) and parts[2:] == ["orig"]
+
+
+def test_the_vocals_model_is_pinned():
+    m = model_store.MANIFESTS["htdemucs_ft-vocals"]
+    assert (m.name, m.kind) == ("htdemucs_ft-vocals", "url")
+    assert m.source == "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/04573f0d-f3cf25b2.th"
+    assert m.files == {"04573f0d-f3cf25b2.th": "f3cf25b222c4eed7cd49dd8b2c9597d50c18bd154090f7b919cfa5f93cf22c49"}

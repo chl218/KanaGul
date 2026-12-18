@@ -1,4 +1,4 @@
-"""Vocal separation (Demucs htdemucs).
+"""Vocal separation (Demucs).
 
 torch, demucs, numpy and soundfile are imported lazily, inside the functions that
 need them, so importing this module stays cheap and torch-free.
@@ -19,7 +19,7 @@ from audio_tool.common import gpu, model_store
 from audio_tool.common.config import DEMUCS_SEED
 
 HTDEMUCS = "htdemucs"
-_CHECKPOINT = next(iter(model_store.MANIFESTS[HTDEMUCS].files))
+HTDEMUCS_FT_VOCALS = "htdemucs_ft-vocals"  # better vocals; its other stems are not for use
 _VOCALS = "vocals"
 
 # Separation streams the input in blocks so a 1 h+ file never sits in memory whole
@@ -52,7 +52,7 @@ def _import_torch():
 
 
 def _safe_globals() -> list[Any]:
-    """Globals the pinned htdemucs checkpoint needs, and nothing else.
+    """Globals the pinned Demucs checkpoints need, and nothing else.
 
     HTDemucs is the model class. Fraction is its `segment` argument; the numpy
     scalar and dtype entries only rebuild the float64 numbers in its saved metrics.
@@ -108,14 +108,15 @@ def _mix_stats(src: Any, block: int) -> tuple[float, float]:
 
 
 class VocalSeparator:
-    """Demucs htdemucs from the local model store; keeps only the vocals stem."""
+    """A Demucs model from the local model store; keeps only the vocals stem."""
 
-    def __init__(self, device: str = "cuda"):
-        folder = model_store.ensure_present(HTDEMUCS)
+    def __init__(self, model: str = HTDEMUCS, device: str = "cuda"):
+        folder = model_store.ensure_present(model)
+        (checkpoint,) = model_store.MANIFESTS[model].files
         self._torch = _import_torch()
         self._device = device
         self._block_s = _BLOCK_S
-        self._model = load_demucs_safely(folder / _CHECKPOINT).to(device)
+        self._model = load_demucs_safely(folder / checkpoint).to(device)
 
     def _loaded(self):
         if self._model is None:

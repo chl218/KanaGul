@@ -27,12 +27,12 @@ from audio_tool.common.cli_support import (
 )
 from audio_tool.common.preflight import SETUP_HINT, ffmpeg_problem, hinted, model_present
 from audio_tool.common.progress import Ui
+from audio_tool.common.separate import HTDEMUCS
 from audio_tool.common.sources import InputError, expand_inputs, find_sidecars
 from audio_tool.common.srt import parse_timeline_start
 from audio_tool.transcribe.config import DEFAULT_TIMELINE_START, DEFAULT_WHISPER
 
 _WHISPER_PREFIX = "whisper-"
-_DEMUCS = "htdemucs"
 
 
 def build_parser() -> ToolParser:
@@ -144,7 +144,7 @@ def run(argv: list[str]) -> int:
     if problem:
         eprint(f"error: {problem}")
         return EXIT_USAGE
-    for name in [whisper] + ([_DEMUCS] if _music_possible(args, inputs) else []):
+    for name in [whisper] + ([HTDEMUCS] if _music_possible(args, inputs) else []):
         if not model_present(name):
             eprint(f"error: model '{name}' is missing; {SETUP_HINT}")
             return EXIT_USAGE

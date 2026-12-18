@@ -38,11 +38,11 @@ def test_load_real_checkpoint_weights_only():
     import warnings
 
     from audio_tool.common import model_store
-    from audio_tool.common.separate import _CHECKPOINT, load_demucs_safely
+    from audio_tool.common.separate import HTDEMUCS, load_demucs_safely
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        model = load_demucs_safely(model_store.ensure_present("htdemucs") / _CHECKPOINT)
+        model = load_demucs_safely(model_store.ensure_present(HTDEMUCS) / "955717e8-8726e21a.th")
     assert model.sources == ["drums", "bass", "other", "vocals"] and model.samplerate == 44100
 
 

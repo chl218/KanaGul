@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from audio_tool.common.separate import blocks, load_demucs_safely
+from audio_tool.common.separate import HTDEMUCS_FT_VOCALS, VocalSeparator, blocks, load_demucs_safely
 from tones import RATE, sine, wav
 
 
@@ -70,7 +70,7 @@ def _tiny_separator():
 
     from demucs.htdemucs import HTDemucs
 
-    from audio_tool.common.separate import _BLOCK_S, VocalSeparator
+    from audio_tool.common.separate import _BLOCK_S
 
     torch.manual_seed(0)
     with warnings.catch_warnings():
@@ -150,3 +150,25 @@ def test_separation_progress_rises_to_the_end(tmp_path, monkeypatch):
     assert {5.0, 10.0} <= set(seen)  # the end of each block
     assert len(set(seen)) > 10  # and steps inside them
     sep.separate(src, tmp_path / "again")  # nobody listening: still fine
+
+
+def _load_spy(monkeypatch, tmp_path):
+    """Record which model VocalSeparator asks the store for, and which file it loads."""
+    from audio_tool.common import model_store, separate
+
+    seen = []
+    monkeypatch.setattr(model_store, "ensure_present", lambda name: seen.append(name) or tmp_path)
+    monkeypatch.setattr(separate, "load_demucs_safely", lambda path: seen.append(path.name) or torch.nn.Identity())
+    return seen
+
+
+def test_the_default_model_is_htdemucs(monkeypatch, tmp_path):
+    seen = _load_spy(monkeypatch, tmp_path)
+    VocalSeparator(device="cpu")
+    assert seen == ["htdemucs", "955717e8-8726e21a.th"]
+
+
+def test_the_vocals_model_loads_its_own_checkpoint(monkeypatch, tmp_path):
+    seen = _load_spy(monkeypatch, tmp_path)
+    VocalSeparator(HTDEMUCS_FT_VOCALS, device="cpu")
+    assert seen == ["htdemucs_ft-vocals", "04573f0d-f3cf25b2.th"]

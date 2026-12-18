@@ -55,6 +55,17 @@ MANIFESTS: dict[str, Manifest] = {
             "955717e8-8726e21a.th": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
         },
     ),
+    # The fourth model of htdemucs_ft. That set's weights take the vocals from this one alone,
+    # so running it by itself gives the set's vocals.
+    "htdemucs_ft-vocals": Manifest(
+        name="htdemucs_ft-vocals",
+        kind="url",
+        source="https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/04573f0d-f3cf25b2.th",
+        revision="04573f0d-f3cf25b2",
+        files={
+            "04573f0d-f3cf25b2.th": "f3cf25b222c4eed7cd49dd8b2c9597d50c18bd154090f7b919cfa5f93cf22c49",
+        },
+    ),
 }
 
 _CHUNK = 1024 * 1024
