@@ -516,6 +516,52 @@ def translation_accuracy(
     )
 
 
+@dataclass
+class PublishedResult:
+    """--published: how well a published translation given as --translation was matched to the captions."""
+
+    correct: int  # captions whose English equals the reference English of the unit run that owns them
+    owned: int  # captions owned by a unit (the denominator)
+    captions: int
+    from_file: int = 0  # English captions from the file, per the report's sources line
+    fallback: int = 0  # English captions that kept the LLM draft
+
+    @property
+    def pct(self) -> float:
+        return self.correct / self.owned if self.owned else 0.0
+
+
+def published_match(
+    units: Sequence[EnglishUnit],
+    captions: Sequence[Caption],
+    native: Sequence[str],
+    convert: Callable[[str], str] | None = None,
+) -> PublishedResult:
+    """Captions whose English is exactly the reference English of the unit (or merged run) that owns them,
+    pairing by native text as `translation_accuracy` does. Whitespace and line breaks are ignored."""
+    owners, _ = _pair_captions(units, captions, native, convert)
+    correct = owned = 0
+    for c, run in zip(captions, owners):
+        if run is None:
+            continue
+        owned += 1
+        want = " ".join(units[j].reference for j in run)
+        correct += " ".join(c.text.split()) == " ".join(want.split())
+    return PublishedResult(correct, owned, len(captions))
+
+
+_PUBLISHED_SOURCE = re.compile(r"en=published \((\d+)/(\d+) captions from ")
+
+
+def published_counts(report: str) -> tuple[int, int]:
+    """(from the file, fallback) English captions, read from the report's sources line; (0, 0) if absent."""
+    m = _PUBLISHED_SOURCE.search(report)
+    if m is None:
+        return 0, 0
+    used, total = int(m.group(1)), int(m.group(2))
+    return used, total - used
+
+
 def readable_pct(captions: Sequence[Caption]) -> float:
     """Share of English captions at or under 20 characters per second (all characters, newlines as spaces)."""
     if not captions:
@@ -704,6 +750,7 @@ class SongResult:
     roman: float | None
     notes: list[str] = field(default_factory=list)
     ref_offset_s: float = 0.0
+    published: PublishedResult | None = None
 
     @property
     def placed_fraction(self) -> float:
@@ -778,6 +825,12 @@ def format_result(r: SongResult) -> str:
         + (", ".join(f"{fmt_time(s)} ({g:+.3f} s)" for s, g in t.tight_gaps) or "none"),
         f"          median linger {linger} (report only)",
     ]
+    if r.published is not None:
+        p = r.published
+        lines.append(
+            f"  published match {_pct(p.pct)} ({p.correct}/{p.owned} captions with the correct reference line; "
+            f"{p.captions - p.owned} captions owned by no line); from file {p.from_file}, fallback {p.fallback}"
+        )
     lines += [f"  note: {n}" for n in r.notes]
     return "\n".join(lines)
 
@@ -861,11 +914,19 @@ def _read_srt(path: Path) -> list[Caption]:
 
 
 def run_song(
-    spec: SongSpec, samples: Path, work: Path, client, judge_model: str = JUDGE_MODEL, keep: bool = False
+    spec: SongSpec,
+    samples: Path,
+    work: Path,
+    client,
+    judge_model: str = JUDGE_MODEL,
+    keep: bool = False,
+    published: bool = False,
 ) -> SongResult | None:
     """Run kanagul on the mp3 alone (no sidecars), then score it. None if the mp3 or references are missing.
 
-    The SRTs and report are deleted after scoring unless `keep`."""
+    With `published`, the English lines of the sample's .txt alone (native and romanization lines removed)
+    are written to a temporary file in the work folder and given as --translation; the file is always
+    deleted after the run. The SRTs and report are deleted after scoring unless `keep`."""
     from kanagul import cli
 
     mp3 = samples / f"{spec.stem}.mp3"
@@ -877,16 +938,25 @@ def run_song(
     inp.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy2(mp3, inp / mp3.name)  # the mp3 only: no .lrc, no .txt
-    started = time.monotonic()
     args = [str(inp / mp3.name), "--music", "--out", str(out), "--timeline-start", "0", "--quiet", *spec.extra_args]
-    code = cli.main(args)
+    en_file = folder / "published.en.txt"  # beside in/, never in samples/ and never found as a sidecar
+    if published:
+        en_file.write_text("\n".join(refs.english) + "\n", encoding="utf-8", newline="\n")
+        args += ["--translation", str(en_file)]
+    started = time.monotonic()
+    try:
+        code = cli.main(args)
+    finally:
+        en_file.unlink(missing_ok=True)
     seconds = time.monotonic() - started
+    report_text = ""
     try:
         native = _read_srt(out / f"{spec.stem}.{spec.lang}.srt")
         roman = _read_srt(out / f"{spec.stem}.{spec.roman_suffix}.srt")
         english = _read_srt(out / f"{spec.stem}.{spec.lang}-en.srt")
         report = out / f"{spec.stem}.kanagul-report.txt"
-        retried = len(re.findall(r"translation retried", report.read_text(encoding="utf-8"))) if report.is_file() else 0
+        report_text = report.read_text(encoding="utf-8") if report.is_file() else ""
+        retried = len(re.findall(r"translation retried", report_text))
     finally:
         if not keep:
             shutil.rmtree(folder, ignore_errors=True)
@@ -924,5 +994,8 @@ def run_song(
         timing_rules(native, ref_spans), roman_acc,
     )  # fmt: skip
     result.ref_offset_s = spec.ref_offset_s
+    if published:
+        result.published = published_match(units, english, _native_texts(english, native), convert)
+        result.published.from_file, result.published.fallback = published_counts(report_text)
     result.notes = [m for m in failures(result) if "unreliable" in m or "unjudged" in m]
     return result

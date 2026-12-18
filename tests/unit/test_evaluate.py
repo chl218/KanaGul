@@ -588,3 +588,70 @@ def test_run_song_scores_against_the_shifted_reference(tmp_path, monkeypatch):
     assert [round(e, 2) for _, e in res.onset.late] == [0.95, 0.95]
     text = ev.format_result(res)
     assert "reference offset -1.00 s" in text and "-0.3 s to +0.2 s" in text
+
+
+# ------------------------------------------------------------------ --published: matching a published translation
+
+
+def test_published_match_counts_captions_with_the_correct_reference_line():
+    units = [
+        ev.EnglishUnit(0.0, 3.0, "Alpha line", "alpha bravo"),
+        ev.EnglishUnit(4.0, 7.0, "Charlie line", "charlie delta"),
+        ev.EnglishUnit(8.0, 11.0, "Echo line", "echo foxtrot"),
+    ]
+    caps = [
+        Caption(0.0, 1.5, "Alpha line"),  # fragment of unit 1: gets the whole line
+        Caption(1.5, 3.0, "Alpha\nline"),  # wrapped
+        Caption(4.0, 11.0, "Charlie line Echo line"),  # merged run of units 2 and 3
+        Caption(12.0, 13.0, "Wrong"),  # owned by unit 3, wrong English
+        Caption(30.0, 31.0, "Ad lib"),  # owned by no unit
+    ]
+    native = ["alpha", "bravo", "charlie delta echo foxtrot", "echo foxtrot", "zzzz qqqq"]
+    m = ev.published_match(units, caps, native)
+    assert (m.correct, m.owned, m.captions) == (3, 4, 5)
+    assert m.pct == pytest.approx(0.75)
+
+
+def test_published_counts_come_from_the_report_sources_line():
+    report = "kanagul report: x\nSources: native=transcribed, roman=generated, en=published (31/36 captions from p.en.txt)\n"
+    assert ev.published_counts(report) == (31, 5)
+    assert ev.published_counts("Sources: native=transcribed, en=generated\n") == (0, 0)
+
+
+def test_run_song_published_passes_english_only_file_and_deletes_it(tmp_path, monkeypatch):
+    from kanagul import cli
+    from kanagul.srt import render_srt
+
+    seen = {}
+
+    def fake_main(argv):
+        out = Path(argv[argv.index("--out") + 1])
+        en = Path(argv[argv.index("--translation") + 1])
+        seen["lines"] = en.read_text(encoding="utf-8").splitlines()
+        seen["path"] = en
+        assert "samples" not in en.parts
+        native = [Caption(0.95, 5.0, "こんにちは"), Caption(4.95, 13.0, "ありがとう")]
+        english = [Caption(0.95, 5.0, "Hello"), Caption(4.95, 13.0, "Thanks")]
+        for suffix, caps in (("ja", native), ("ja-romaji", native), ("ja-en", english)):
+            (out / f"song.{suffix}.srt").write_text(render_srt(caps), encoding="utf-8", newline="")
+        (out / "song.kanagul-report.txt").write_text(
+            "Sources: native=transcribed, en=published (1/2 captions from published.en.txt)\n", encoding="utf-8"
+        )
+        return 0
+
+    monkeypatch.setattr(cli, "main", fake_main)
+    spec = ev.SongSpec("song", "ja", "ja-romaji")
+    res = ev.run_song(spec, _fake_samples(tmp_path), tmp_path / "work", _AutoClient(), keep=True, published=True)
+    assert seen["lines"] == ["Hello", "Thank you"]
+    assert not seen["path"].exists()
+    p = res.published
+    assert (p.correct, p.owned, p.captions, p.from_file, p.fallback) == (1, 2, 2, 1, 1)
+    text = ev.format_result(res)
+    assert "published match 50.0 % (1/2 captions with the correct reference line" in text
+    assert "from file 1, fallback 1" in text
+
+
+def test_run_song_without_published_has_no_published_result(tmp_path, monkeypatch):
+    res, _ = _run(tmp_path, monkeypatch, keep=False)
+    assert res.published is None
+    assert "published match" not in ev.format_result(res)
