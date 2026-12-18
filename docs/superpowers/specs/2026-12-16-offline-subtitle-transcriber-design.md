@@ -60,7 +60,7 @@ shapes the design in three ways:
 7. The files import cleanly into DaVinci Resolve as subtitle tracks, with the text displaying correctly.
 8. **Songs:** `--music` isolates the vocals before transcribing and builds captions per sung line.
 9. **Known lyrics:** plain-text or `.lrc` lyrics are used word for word. Plain text gets its timing from the audio. `.lrc` times are used as they are, unless `--realign` is given.
-10. **Published sources:** a published English translation or romanization, paired line by line with the lyrics, is used as written instead of kanagul generating that track.
+10. **Published sources:** a published English translation or romanization, paired line by line with the lyrics, is used as written instead of kanagul generating that track. A published English translation also works on a transcribed song: kanagul matches its lines to the transcribed captions (user decision, 2026-12-17).
 11. **Report:** every caption kanagul is unsure of is listed in a report file, with timestamps.
 12. **Translation check:** optional `--check` has a second model flag translations whose meaning doesn't match the source.
 13. **Progress display:** every stage shows progress, so a 1 hr+ job never looks stuck.
@@ -141,7 +141,7 @@ kanagul <inputs...> [options]   # files and/or folders
 
   --music                         song mode: vocal separation, no VAD, sung-line captions
   --lyrics FILE                   lyrics (.txt or .lrc) for a single input; implies --music
-  --translation FILE              published English translation for a single input
+  --translation FILE              published English translation for a single input (works with or without lyrics)
   --roman FILE                    published romanization for a single input
   --realign                       re-time .lrc lyrics against the audio instead of using its times
   --check                         flag translation mismatches with a second model
@@ -215,8 +215,17 @@ These apply to every caption on every track, whether timed from Whisper, from al
 
 ### Published translation and romanization
 - `song.en.txt` / `song.roman.txt` (or `--translation` / `--roman`, or the lines embedded in a bilingual `.lrc`) hold one line per lyric line, in the same order, with blank lines ignored.
-- They're used **only when lyrics are supplied** (`.txt` or `.lrc`). On a transcribed song the captions come from Whisper, so there are no lines to pair with. The file is then ignored, with a warning.
-- If the line count doesn't match the lyrics, the file is ignored with a warning, and kanagul generates that track itself. The mismatch is noted in the report.
+- **With lyrics** (`.txt` or `.lrc`): the file pairs line by line with the lyrics. If the line count doesn't match the lyrics, the file is ignored with a warning, and kanagul generates that track itself. The mismatch is noted in the report.
+- A published romanization is used only with lyrics. On a transcribed song it is ignored with a warning.
+- **On a transcribed song** (user decision, 2026-12-17): a published English translation (`--translation FILE` or `song.en.txt`) is taken as the English translation of the song. kanagul transcribes the native lyrics from the audio, romanizes them, and fills the English track from the file. The file's lines rarely match the transcribed captions one for one: line breaks differ, the transcription has mistakes, and a chorus may be written once. So kanagul matches them:
+  - **Timing comes from the audio.** Each English caption keeps its native caption's start and end, so the three tracks always line up.
+  - **Draft first.** kanagul translates every caption with the LLM as usual. The drafts are used for matching, and as the fallback.
+  - **Matching, per stanza.** The LLM gets the numbered captions (native text plus draft) and the nearby numbered lines of the file. The window covers the stanza's share of the file plus a margin of lines on each side. It answers, in JSON, which file line or lines each caption corresponds to, or none.
+  - **Checked in code.** Matches must move forward through the file. A match that jumps back is dropped, except that a caption whose native text repeats an earlier caption's reuses that caption's English, which covers a chorus written only once.
+  - **Uneven splits.** Two or more file lines in one caption are joined with a space. One file line spread over several captions is shown on each of them.
+  - **Never empty.** A caption the file doesn't cover (an ad-lib, a misheard line, a low-confidence match) gets the LLM draft. The report lists it as "not from the published translation". The report's sources line gives how many English captions came from the file.
+  - **Native lines in the file.** If the file also holds native-script lines (a bilingual copy from a lyrics site), they are used only to help matching, by native-text similarity, and never appear in the output. English lines are the Latin-script lines.
+  - Matched lines are used exactly as written. Lyric marks (`--lyric-marks`) and the write-time timing rules still apply.
 - Published text is used **exactly as written**, even if its style differs (for example `arigatou` instead of `arigatō`). Correct readings matter more than consistent style. This matters most for Japanese songs, where lyricists use unusual kanji readings (本気 sung as *maji*) that automatic romaji gets wrong.
 - The report states which tracks came from published sources.
 
@@ -234,7 +243,7 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - **Cantonese:** syllables from `pycantonese` (it uses word segmentation to pick readings), output as Yale with tone marks by default. Tone 1 uses a macron (ā), and low-register tones add `h` after the vowel (`néih`, `chàih`). With `--cantonese-style jyutping`, the output is Jyutping with tone numbers. Unknown characters are left as they are and flagged.
 
 ### Translation
-- Skipped for captions covered by a published translation.
+- Skipped for captions covered by a published translation paired with lyrics. On a transcribed song with a published translation, drafts are still made, for matching and as the fallback.
 - Captions go to Ollama in numbered batches (my call: about 20 captions per batch, with the previous and next ~5 captions included as read-only context).
 - The model must return JSON containing exactly one English string per input caption number.
 - Ollama settings: **thinking off** (this model has thinking on by default, which would make it very slow), low temperature (about 0.2), JSON format.
@@ -284,7 +293,7 @@ These apply to every caption on every track, whether timed from Whisper, from al
 ### Translation check (`--check`)
 - After translation, each source line goes to `gpt-oss:20b` with its English (in batches, with context). The model answers per line: does the meaning match, and if not, a short reason.
 - Mismatches are flagged in the report. The translation itself isn't changed (my call).
-- Lines from a published translation are skipped.
+- Lines from a published translation are skipped. Captions that fell back to the LLM draft are checked as usual.
 - It roughly doubles translation time. It is optional and off by default.
 
 ### Report (`song.kanagul-report.txt`)
@@ -345,6 +354,8 @@ None of the tools has had a formal security audit. These rules keep the exposure
   - `.lrc` parsing: multiple timestamps, offset, metadata, enhanced tags, empty-line breaks, end-time rules, bilingual and trilingual lines.
   - File matching in batches, including `.lrc` winning over `.txt`, and `song.en.txt` never being read as lyrics.
   - Published files: line-count mismatch → fallback and a report entry.
+  - Published translation on a transcribed song: matching with fake Ollama replies, forward-only checks, chorus reuse, joined and shared lines, and fallback to the draft with a report entry.
+- **Published translation matching in the accuracy evaluation:** each sample's English lines alone (native lines removed) are given as `--translation`. The score is the share of captions that got the correct English line, judged by pairing on native text against the sample's bilingual `.txt`.
   - Translation: reply validation and fallback, chorus reuse, and English lines passed through, all with fake Ollama responses.
   - `--check` result parsing, report contents and ordering, the hallucination guard on synthetic silence, and the batch failure path (one bad file, the rest succeed, non-zero exit).
   - `pip-audit` clean.
