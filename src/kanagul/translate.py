@@ -8,8 +8,8 @@ pass; speech is sent in batches of `TRANSLATE_BATCH`.
 """
 
 import json
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from typing import Literal
 
 from kanagul.config import MAX_CPS, STANZA_GAP_S, STANZA_MAX, TRANSLATE_BATCH, TRANSLATION_FAILED
@@ -26,6 +26,7 @@ _RETRY_TEMPERATURE = 0.1
 class TranslationOutcome:
     texts: list[str]
     flags: list[Flag]
+    flagged: list[int] = field(default_factory=list)  # caption index of each flag, parallel to `flags`
 
 
 # ------------------------------------------------------------------ grouping
@@ -101,7 +102,7 @@ def validate_reply(reply: str, expected: list[int]) -> dict[int, str]:
             out.pop(n, None)
             continue
         if isinstance(en, str) and en.strip():
-            out[n] = en.strip()
+            out[n] = _flat(en)  # a newline would split the SRT cue
     return out
 
 
@@ -266,13 +267,21 @@ def translate_captions(
     lang: Lang,
     mode: Literal["speech", "music"],
     on_batch: Callable[[int, int], None] | None = None,
+    known: Sequence[str | None] | None = None,
 ) -> TranslationOutcome:
-    """Translate every caption. Output has the same length and order as `captions`."""
+    """Translate every caption. Output has the same length and order as `captions`.
+
+    A caption with English in `known` (a published line) is not sent and never flagged;
+    its output is that English, as written.
+    """
     texts: list[str | None] = [None] * len(captions)
     groups: dict[int, list[int]] = {}  # representative index -> all indices sharing its text
     seen: dict[str, int] = {}
     work: list[int] = []
     for i, cap in enumerate(captions):
+        if known is not None and known[i]:
+            texts[i] = known[i]
+            continue
         if is_latin_only(cap.text):
             texts[i] = cap.text
             continue
@@ -284,12 +293,12 @@ def translate_captions(
         groups[i] = [i]
         work.append(i)
 
-    flags: list[Flag] = []
+    flagged: list[tuple[int, Flag]] = []
     generated: set[int] = set()
 
     def flag(rep: int, reason: FlagReason) -> None:
         for i in groups[rep]:
-            flags.append(Flag(captions[i].start, TrackKind.EN, reason, captions[i].text))
+            flagged.append((i, Flag(captions[i].start, TrackKind.EN, reason, captions[i].text)))
 
     def assign(rep: int, en: str, ok: bool = True) -> None:
         for i in groups[rep]:
@@ -346,8 +355,8 @@ def translate_captions(
         if on_batch is not None:
             on_batch(b, len(batches))
 
-    flags.sort(key=lambda f: f.time)
+    flagged.sort(key=lambda pair: pair[1].time)
     out = [t if t is not None else TRANSLATION_FAILED for t in texts]
     if mode == "music":
         out = [format_english(t) if i in generated else t for i, t in enumerate(out)]
-    return TranslationOutcome(out, flags)
+    return TranslationOutcome(out, [f for _, f in flagged], [i for i, _ in flagged])

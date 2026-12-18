@@ -373,3 +373,34 @@ def test_prompt_mentions_style_and_english_passthrough():
     assert "lyrics" in music and "unchanged" in music
     for rule in ("imagery", "gender", "perspective", "42 characters", "rhymes", "wordplay", "speech level"):
         assert rule in music
+
+
+def test_known_english_is_not_sent_and_not_flagged():
+    client = FakeClient()
+    out = translate_captions(client, "m", caps(3), "ja", "speech", known=["Pub", None, None])
+    assert out.texts == ["Pub", "T1", "T2"]
+    [(_, user)] = client.calls
+    assert "歌1" not in user and "歌2" in user
+
+
+def test_known_english_gets_no_failed_flag_when_the_client_dies():
+    client = FakeClient(lambda *a: OllamaUnavailable("down"))
+    out = translate_captions(client, "m", caps(3), "ja", "music", known=[None, "Pub", None])
+    assert out.texts[1] == "Pub"
+    assert [f.time for f in out.flags] == [0.0, 2.0]
+    assert out.flagged == [0, 2]
+
+
+def test_flagged_gives_the_caption_index_of_each_flag():
+    def script(n, system, user):
+        ids = numbered_ids(user)
+        return reply_for(ids[1:]) if n == 1 else reply_for(ids)  # item 1 is missing on the first try
+
+    out = translate_captions(FakeClient(script), "m", caps(3), "ja", "speech")
+    assert [f.reason for f in out.flags] == [FlagReason.TRANSLATION_RETRIED]
+    assert out.flagged == [0]
+
+
+def test_model_english_is_flattened_to_one_line():
+    reply = json.dumps({"translations": [{"n": 1, "en": "a\n\nb"}, {"n": 2, "en": " c \r\n d "}]})
+    assert validate_reply(reply, [1, 2]) == {1: "a b", 2: "c d"}

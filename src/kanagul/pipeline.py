@@ -610,12 +610,13 @@ def _english_matched(job: FileJob, rt: _Runtime) -> list[str]:
         rt.chat, rt.opts.llm, plain_caps, job.lang, job.mode,
         lambda done, total: rt.ui.progress(media, done, total),
     )  # fmt: skip
-    job.flags += drafts.flags
     outcome = match_published(
         rt.chat, rt.opts.llm, plain_caps, job.plain, drafts.texts, [t or "" for t in job.pub_en.lines],
         job.lang, job.mode, file_natives=job.pub_en.natives,
         on_batch=lambda done, total: rt.ui.progress(media, done, total),
     )  # fmt: skip
+    # A caption that shows the file's English is not a failed or retried translation.
+    job.flags += [f for f, i in zip(drafts.flags, drafts.flagged) if not outcome.from_file[i]]
     job.flags += outcome.flags
     job.en_published = outcome.from_file
     used = sum(outcome.from_file)
@@ -638,10 +639,10 @@ def _stage_english(job: FileJob, rt: _Runtime) -> None:
         plain_caps = [Caption(c.start, c.end, t) for c, t in zip(job.native, job.plain)]
         outcome = translate_captions(
             rt.chat, rt.opts.llm, plain_caps, job.lang, job.mode,
-            lambda done, total: rt.ui.progress(media, done, total),
+            lambda done, total: rt.ui.progress(media, done, total), known=pub,
         )  # fmt: skip
-        job.flags += outcome.flags
-        texts = [p or generated for p, generated in zip(pub, outcome.texts)]
+        job.flags += outcome.flags  # captions with published English are neither sent nor flagged
+        texts = outcome.texts
     job.sources[TrackKind.EN] = job.pub_en.source if job.pub_en and any(job.en_published) else "generated"
     _finish_english(job, rt, texts)
 

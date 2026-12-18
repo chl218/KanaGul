@@ -891,3 +891,47 @@ def test_mixed_english_keeps_spaces_on_every_track(tmp_path):
     en = texts(tmp_path / "song.ja-en.srt")
     assert en[1] == "Hold me tight"  # all Latin: kept as sung, no LLM
     assert "I love you so much" in rig.ollama.translate_calls[0]
+
+
+def test_lyrics_partial_published_sends_only_the_rest_and_flags_only_them(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    (tmp_path / "song.txt").write_text("こんにちは\nHello\n", encoding="utf-8")
+    rig = Rig(ollama=FakeOllama(crash=OllamaUnavailable("down")))
+    [res] = rig.run([m])
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "[translation failed]", "Hello"]
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert report.count("[en]  translation failed") == 1
+
+
+def test_lyrics_partial_published_does_not_send_published_lines(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.lrc").write_text(LRC3, encoding="utf-8")
+    (tmp_path / "song.txt").write_text("こんにちは\nHello\n", encoding="utf-8")
+    rig = Rig()
+    rig.run([m])
+    sent = "\n".join(rig.ollama.translate_calls)
+    assert "さよなら" in sent and "こんにちは" not in sent
+
+
+class _RetryingOllama(FakeOllama):
+    """Drops the first item of every first translation request, so each stanza is retried."""
+
+    def chat_json(self, model, system, user, temperature=0.2, schema=None):
+        reply = super().chat_json(model, system, user, temperature, schema)
+        if '"translations"' in system and temperature == 0.2:
+            data = json.loads(reply)
+            data["translations"] = data["translations"][1:]
+            return json.dumps(data)
+        return reply
+
+
+def test_transcribed_song_draft_flags_only_on_captions_without_file_english(tmp_path):
+    m = media(tmp_path)
+    en = tmp_path / "mine.en.txt"
+    en.write_text("Hello\nWorld\n", encoding="utf-8")
+    rig = Rig(ollama=_RetryingOllama())
+    rig.run([m], translation=en, music=True)
+    assert texts(tmp_path / "song.ja-en.srt")[:2] == ["Hello", "World"]
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert "translation retried" not in report  # only caption 1 was retried, and it shows the file's English

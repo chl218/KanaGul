@@ -24,7 +24,9 @@ class OllamaClient:
         timeout: float = 300.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        self._http = httpx.Client(base_url=base_url, timeout=timeout, transport=transport)
+        # trust_env=False: proxy variables (HTTP_PROXY, ALL_PROXY ...) must never route
+        # transcripts off the machine; only the configured base URL is contacted.
+        self._http = httpx.Client(base_url=base_url, timeout=timeout, transport=transport, trust_env=False)
 
     def _request(self, method: str, path: str, **kwargs) -> dict:
         try:

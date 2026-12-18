@@ -91,3 +91,10 @@ def test_unload_sends_keep_alive_zero():
 
     make_client(handler).unload("m1")
     assert seen == {"path": "/api/generate", "body": {"model": "m1", "keep_alive": 0}}
+
+
+def test_proxy_environment_is_ignored(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:9")
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.invalid:9")
+    client = OllamaClient("http://localhost:11434")
+    assert client._http.trust_env is False
