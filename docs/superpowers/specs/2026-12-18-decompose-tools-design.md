@@ -35,6 +35,7 @@ or a later folder run treating these outputs as new songs.
 - Both results of `decompose-song` are saved, as `.wav`. The input is always treated as a song.
 - No folder flag, because naming a folder already works in the other tools.
 - Model: option B below. Option C is kept for a later decision.
+- Every tool shows a progress bar while it runs.
 
 ## Approaches considered
 
@@ -85,6 +86,24 @@ but no licence has been found for its trained models, which applies to A and B.
   problem, 130 interrupted.
 - The summary shows each file, what was written and its status. There is no report file (my call).
 
+## Progress bars
+
+```
+file 2/5: song.mp3
+  done: extract audio (1s)
+song.mp3: separate vocals  ━━━━━━━━━━━━━━━━━━────────────  61%  0:00:05  0:00:03
+```
+
+- Both new tools use the display `transcribe` and `translate` already have: which file of how many, and for the
+  current step a bar with percentage, time spent and time left.
+- The percentages are real: separation counts the audio done so far, and reading or writing audio with ffmpeg
+  follows ffmpeg's own progress.
+- `transcribe` gains the same percentages for extracting audio and separating vocals, which today only show a
+  moving bar (my call, since it shares that code). Lining lyrics up with the audio still shows a moving bar,
+  because that step does not report how far it is. `translate` already counts its batches and does not change.
+- `--quiet` hides the bars. When output goes to a file or another program, no bar is drawn. Progress never
+  changes the results.
+
 ## Later folder runs
 
 The outputs are audio files, so folder runs and patterns must not take them for new songs:
@@ -94,7 +113,7 @@ The outputs are audio files, so folder runs and patterns must not take them for 
   `decompose-song` takes it, so `decompose-video` then `decompose-song` works on one folder.
 - Naming any of them directly always works. So does a folder that holds only outputs, as after `--out`.
 
-This is the one change to `transcribe`'s behaviour.
+Apart from the progress bars, this is the only change to `transcribe`'s behaviour.
 
 ## Structure
 
@@ -111,7 +130,7 @@ Left to the builder: module names inside `common/`, the summary table's layout, 
 ## Testing
 
 - Unit tests with fake engines: names, skipping, `--overwrite`, missing halves, collisions, interrupted writes,
-  turning down, folder rules for all tools, exit codes, help, import rules.
+  turning down, progress reaching 100 % and never going backwards, `--quiet` showing no bar, folder rules for all tools, exit codes, help, import rules.
 - On the GPU with sample songs: lengths match the song, vocals plus music give back the original within rounding,
   a second run is identical, and the vocals checkpoint loads through the existing safe loader.
 - `transcribe` before and after the move: identical files for the songs that repeat exactly.
