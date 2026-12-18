@@ -2,6 +2,7 @@
 
 Date: 2026-12-18
 Status: approved 2026-12-18
+Later: two more tools, in [decompose-song and decompose-video](2026-12-18-decompose-tools-design.md)
 
 "(my call)" marks a choice the user has not been asked about. Everything the
 [2026-12-16 spec](2026-12-16-offline-subtitle-transcriber-design.md) says about behaviour still

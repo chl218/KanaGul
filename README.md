@@ -1,12 +1,14 @@
 # audio-tool
 
-Offline command-line tools for songs and video audio, made for subtitles in DaVinci Resolve.
-Japanese, Korean, Chinese (Mandarin and Cantonese) and English are supported.
+Offline command-line tools for songs and video audio: subtitles for DaVinci Resolve in Japanese, Korean,
+Chinese (Mandarin and Cantonese) and English, and clean vocals for training voice models.
 
 | Tool | Takes | Writes |
 |---|---|---|
 | `audio-tool transcribe` | audio or video | one SRT in the original script and one romanized |
 | `audio-tool translate` | `.srt`, `.lrc` or `.txt` | the same file in English |
+| `audio-tool decompose-song` | a song | its vocals and its music, as two `.wav` files |
+| `audio-tool decompose-video` | a video | its audio, as a `.wav` file |
 
 The tools share no state: files on disk are the only thing passed from one to the other, so you can
 correct a transcription by hand before translating it, or translate subtitles from anywhere.
@@ -18,7 +20,7 @@ a local Ollama. Only `audio-tool setup` downloads anything.
 
 Needs Windows 11, an NVIDIA GPU with CUDA drivers (developed on an RTX 4090 Laptop, 16 GB),
 [uv](https://docs.astral.sh/uv/), ffmpeg and ffprobe on PATH, and
-[Ollama](https://ollama.com). `translate` alone needs only Ollama.
+[Ollama](https://ollama.com). `translate` alone needs only Ollama, and `decompose-video` only ffmpeg.
 
 ```
 uv tool install . -c constraints.txt
@@ -34,7 +36,8 @@ versions. torch and torchaudio still come from the PyTorch cu126 index set in `p
 After changing `uv.lock`, regenerate it with
 `uv export --frozen --no-dev --no-emit-project --no-hashes --format requirements-txt -o constraints.txt`
 (a unit test fails while the two differ). To update an installed copy, re-run the install
-line with `--force`.
+line with `--force`, then run `audio-tool setup` again: it downloads only what is missing. `decompose-song`
+needs this once, for its 84 MB vocals model.
 
 `audio-tool setup` downloads the pinned Whisper and Demucs models into
 `%USERPROFILE%\.cache\audio-tool\models` (or `models` inside the folder named by `AUDIO_TOOL_HOME`),
@@ -61,10 +64,12 @@ below, and `--no-translate` is gone because `transcribe` never translates.
 ```
 audio-tool transcribe "song.mp3" --music     # song.ja.srt and song.ja-romaji.srt
 audio-tool translate "song.ja.srt" --music   # song.ja-en.srt
+audio-tool decompose-song "song.mp3"         # song.vocals.wav and song.music.wav
+audio-tool decompose-video "clip.mp4"        # clip.audio.wav
 ```
 
-Help is `audio-tool --help`, and `audio-tool transcribe --help` or `audio-tool translate --help`
-for every flag of one tool. Files and flags can come in any order.
+Help is `audio-tool --help`, and `audio-tool <tool> --help` for every flag of one tool. Files and
+flags can come in any order.
 
 More examples:
 
@@ -78,10 +83,15 @@ audio-tool translate "C:\music\album" --music         # every native .srt in a f
 audio-tool translate "*.lrc"                          # lyrics: song.ja-en.lrc
 audio-tool translate "song.ja.srt" --check            # a second model flags doubtful lines
 audio-tool translate "song.ja.srt" --music --lyric-marks notes   # ♪ line ♪ (or italic: <i>line</i>)
+
+audio-tool decompose-song "C:\music\album" --out stems   # every song in a folder
+audio-tool decompose-video "C:\videos"                  # every video in a folder
+audio-tool decompose-song "C:\videos"                   # then split the audio of those videos
 ```
 
 Outputs go next to each input, or into `--out`. Existing outputs are skipped unless you pass
-`--overwrite`. Exit codes: 0 ok, 1 a file failed, 2 usage or setup problem, 130 interrupted.
+`--overwrite`. Every tool shows a progress bar for the current step; `--quiet` hides it.
+Exit codes: 0 ok, 1 a file failed, 2 usage or setup problem, 130 interrupted.
 
 ### What each tool writes
 
@@ -91,12 +101,36 @@ Outputs go next to each input, or into `--out`. Existing outputs are skipped unl
 | `song.ja.srt` | `song.ja-en.srt`, `song.translate-report.txt` |
 | `song.lrc` | `song.<lang>-en.lrc`, `song.lrc.translate-report.txt` |
 | `song.txt` | `song.<lang>-en.txt`, `song.txt.translate-report.txt` |
+| `song.mp3` (`decompose-song`) | `song.vocals.wav`, `song.music.wav` |
+| `clip.mp4` (`decompose-video`) | `clip.audio.wav` |
 
 The reports list every caption the tool is unsure of. The native, romanized and English SRTs have the
 same number of captions and identical times. English audio gets a native track only.
 
 If you transcribe again with `--overwrite`, an English track from before is out of date. `transcribe`
 says so and leaves it alone; `audio-tool translate --overwrite` refreshes it.
+
+### Splitting songs and videos
+
+`decompose-song` writes 16-bit 44.1 kHz stereo:
+
+- **Vocals are every voice in the song**, with harmonies, backing singers and reverb. For a voice model of
+  one singer, pick songs or passages where only that person sings.
+- The music is the song minus the vocals, so the two files add back up to the song.
+- If either file would be louder than a `.wav` can hold, both are turned down by the same amount, and the
+  summary says by how much. This is common with loud songs.
+- If only one of the two files is there, only the missing one is made.
+- In a folder it takes audio files. To split a music video, name it, or run `decompose-video` on the folder first.
+
+`decompose-video` keeps the sample rate and channels of the video's audio. Only the first audio track is read.
+
+The files they write are not taken for new songs when you run a tool on the same folder again:
+`song.vocals.wav` and `song.music.wav` are left out while `song.mp3` (or any other audio or video called
+`song`) is beside them. `transcribe` also leaves out `clip.audio.wav` while the video is beside it. Naming a
+file directly always works.
+
+Two inputs that would write the same file, such as `song.mp3` and `song.flac`, do not overwrite each
+other: the second one fails with a message.
 
 ### Songs and speech
 
@@ -225,15 +259,25 @@ torchaudio has no 2.13 Windows build, so 2.11.0+cu126 is used (audio-tool needs 
   lock falls back to demucs 4.0.1, because 4.1.0 needs numpy < 2 there; that platform is
   not supported anyway.
 - Only the model code (`demucs.htdemucs`, `demucs.apply`) is used. `demucs.pretrained`
-  downloads from the internet and is never called. audio-tool loads the pinned
-  `htdemucs` checkpoint (`955717e8-8726e21a.th`, SHA-256 checked) from the model store
+  downloads from the internet and is never called. audio-tool loads its pinned
+  checkpoints (SHA-256 checked) from the model store
   with `torch.load(weights_only=True)`, allowlisting only `HTDemucs`, `fractions.Fraction`
   (its `segment` argument) and the numpy scalar / float64 dtype entries that rebuild the
-  numbers in the checkpoint's saved metrics. It never uses `weights_only=False`.
+  numbers in the checkpoints' saved metrics. It never uses `weights_only=False`.
+- Two models, both from Meta's Demucs:
+
+  | Model | Used by | Why |
+  |---|---|---|
+  | `htdemucs` (`955717e8-8726e21a.th`) | `transcribe` | its captions and thresholds were tuned with it |
+  | `htdemucs_ft-vocals` (`04573f0d-f3cf25b2.th`) | `decompose-song` | cleaner vocals; it is the one model of the `htdemucs_ft` set that makes the vocals, so the other three are not needed |
+
+  Demucs' code is MIT licensed. No licence was found for its trained models, so check before using
+  them, or a voice model trained on their output, commercially. The rights to the songs are separate again.
 - Separation streams the input in 5-minute blocks (with 10 s of context each side), and
   Demucs runs its own ~8 s chunks on the GPU, so memory does not grow with the length.
   Measured on the RTX 4090 Laptop: about 550 MB peak VRAM, 30 s of audio in about 1 s, and a
-  1 h file in about 75 s with a host peak working set of about 2.9 GB.
+  1 h file in about 75 s with a host peak working set of about 2.9 GB. `decompose-song` takes about 7 s
+  for a 4-minute song.
 
 ## Translation quality notes
 
