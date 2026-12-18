@@ -104,3 +104,10 @@ def test_degenerate_exact_ends():
     assert a.end == pytest.approx(b.start)  # gap dropped
     a, b = apply_timing_rules([cap(0.0, 1.0), cap(0.0, 2.0)])
     assert (a.start, a.end, b.start) == (0.0, pytest.approx(0.001), 0.0)
+
+
+def test_written_cue_may_pass_the_duration_cap_by_lead_and_linger():
+    from kanagul.config import LEAD_S, LINGER_S, MAX_CAPTION_MUSIC_S
+
+    [cue] = apply_timing_rules([Caption(10.0, 10.0 + MAX_CAPTION_MUSIC_S, "x")])
+    assert cue.end - cue.start == pytest.approx(MAX_CAPTION_MUSIC_S + LEAD_S + LINGER_S)

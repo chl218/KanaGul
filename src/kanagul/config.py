@@ -12,6 +12,8 @@ LEAD_S = 0.05  # target lead before the first syllable (1-2 frames)
 MAX_EARLY_S = 0.1  # a caption may start at most this much early, never late
 LINGER_S = 0.5  # out-time past the end of the vocals
 MIN_GAP_S = 0.084  # between one caption's end and the next start (2 frames at 24 fps)
+# Caption length caps when captions are built. The written cue adds LEAD_S and LINGER_S on
+# purpose, so an SRT cue can reach the cap + 0.55 s (spec, Timing rules).
 MAX_CAPTION_SPEECH_S = 6.0
 MAX_CAPTION_MUSIC_S = 8.0
 LRC_BREAK_MERGE_S = 0.5

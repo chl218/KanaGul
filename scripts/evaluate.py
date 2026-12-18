@@ -1,4 +1,8 @@
-"""Dev-only accuracy evaluation (not shipped in the package).
+"""Dev-only accuracy evaluation.
+
+This runner is not installed, but the code it drives, kanagul.evaluate, does ship in the
+package (ruling, 2026-12-17), so this script and the tests share it. It is never run by
+the kanagul command.
 
 Usage: python scripts/evaluate.py [--samples samples] [--work DIR] [--song SUBSTRING ...] [--keep] [--published]
 

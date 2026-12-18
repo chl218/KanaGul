@@ -187,6 +187,7 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - **Out-time: linger.** A caption stays up about **0.5 s** past the end of the vocals so the viewer can finish reading, unless the next caption needs the screen sooner.
 - **Minimum duration:** **1.0 s** (in the 0.8–1 s practice range), so nothing flashes.
 - **Gap between cues:** at least **2 frames** between one caption's end and the next caption's start, taken as **0.084 s** (2 frames at 24 fps, which is also at least 2 frames at 30 and 60 fps). The frame rate isn't known, because kanagul only sees audio.
+- **Linger can pass the duration cap** (user ruling, 2026-12-17). The 6 s and 8 s limits apply when captions are built; the linger is added when the SRT is written, so a written cue can last up to the cap plus the 0.5 s linger and the 0.05 s lead (6.55 s for speech, 8.55 s for songs).
 - **Priority when they conflict:** never late > gap > minimum duration > linger > lead. The previous caption's end is pulled back to make room. The next caption's start is never pushed later.
 - **Shot changes:** not applied. kanagul only sees the audio of a finished export and can't detect cuts. Snapping to cuts is left to the editor in Resolve.
 - **Accuracy target:** at least **98 %** of reference lines start inside the window, measured against the reference timelines (see Testing). The accuracy test measures with a wider window, **0.3 s early to 0.2 s late**, as a tolerance for hand-timed `.lrc` files (user decision, 2026-12-17). The output rule above is unchanged: 0.05 s lead, never late, at most 0.1 s early.
@@ -230,7 +231,7 @@ These apply to every caption on every track, whether timed from Whisper, from al
 - The report states which tracks came from published sources.
 
 ### Mixed English
-- English words or lines inside a non-English file stay in the native track as they are.
+- English words or lines inside a non-English file stay in the native track as they are. When transcribed words are joined without spaces (Japanese, Chinese), a space is kept wherever both sides of the join are Latin (a letter or digit, or Latin punctuation before a letter), so a sung "I love you" stays three words on all three tracks.
 - Romanization passes Latin-script text through unchanged.
 - Translation keeps lines that are already English as they are. The prompt tells the model to do this. A line that is entirely Latin script skips the LLM.
 - Known limit: when transcribing, Whisper may write sung English in katakana or Hangul, or garble it. Supplying lyrics fixes this.
@@ -244,17 +245,17 @@ These apply to every caption on every track, whether timed from Whisper, from al
 
 ### Translation
 - Skipped for captions covered by a published translation paired with lyrics. On a transcribed song with a published translation, drafts are still made, for matching and as the fallback.
-- Captions go to Ollama in numbered batches (my call: about 20 captions per batch, with the previous and next ~5 captions included as read-only context).
+- Speech: captions go to Ollama in numbered batches of 20, each numbered 1..k for its request. There are no separate context lines: the request carries the previous batch's finished English as a reference block, labelled as not for translation (aligned with the code, 2026-12-17; the song-mode design below came first). Songs go by stanza, see "How songs are sent".
 - The model must return JSON containing exactly one English string per input caption number.
 - Ollama settings: **thinking off** (this model has thinking on by default, which would make it very slow), low temperature (about 0.2), JSON format.
-- Each reply is checked: same numbers, none missing, none extra. If the check fails, the batch is retried once, then translated one caption at a time with context. A caption that still fails gets a visible placeholder, `[translation failed]`, and is flagged. It is never left out silently.
+- Each reply is checked: same numbers, none missing, none extra. Items that are missing or malformed are retried once, together, inside their batch or stanza (at a lower temperature), with the English already done as the reference block. There is no one-caption-at-a-time fallback. A caption that still fails gets a visible placeholder, `[translation failed]`, and is flagged. It is never left out silently.
 - **Style:** faithful meaning in plain, concise subtitle English. Not poetic rewriting, and not word-for-word literal. Each line's meaning stays inside its own caption, even when a sentence spans several captions.
 - **Repeated lines** (choruses) are translated once and reused, so identical lines always get identical English.
 - **Long inputs:** a batch that fails gets placeholders and the run continues. It never aborts the whole job.
 - **Song lyrics: keep the ambiguity the lyric intends** (decided with the user, 2026-12-17). These rules apply in song mode, and they go into the translation prompt:
   - **Prefer openness to forced specificity.** Japanese, Korean and Chinese lyrics often drop the subject ("I", "you", "we") and plural markers so the line fits any listener. Don't add a subject or a number the line doesn't have.
   - **Use context-neutral English where it sounds natural:** imperatives, fragments, "-ing" forms or passives ("Missing you", "Still waiting"), rather than inventing who does what.
-  - **Follow the song's arc when English needs a pronoun.** When the line can't work without one, choose the perspective (I / you / we) that fits the surrounding lines, and keep it the same through the whole song. The context lines in each batch carry this. Because choruses are translated once and reused, the chorus perspective is always consistent.
+  - **Follow the song's arc when English needs a pronoun.** When the line can't work without one, choose the perspective (I / you / we) that fits the surrounding lines, and keep it the same through the whole song. Pass 1's perspective and the previous stanza's reference block carry this. Because choruses are translated once and reused, the chorus perspective is always consistent.
   - **Don't over-explain wordplay or double meanings** (Japanese kakekotoba, Korean or Chinese puns). Pick the main emotional image that fits the line, and don't fit both meanings into one subtitle.
   - **No gender that the lyric doesn't give.** Korean and Japanese lyrics rarely say he or she. Don't gender the love interest in English unless the lyric itself does, and prefer "you" or a neutral wording.
   - **Speech level (Korean banmal / jondaetmal, Japanese casual / polite):** when a song shifts between casual and polite speech, reflect it in tone. Use more direct, intimate English for casual lines and softer, more formal English for polite ones. Don't add words to explain the shift.
