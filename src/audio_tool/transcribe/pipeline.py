@@ -1,11 +1,11 @@
-"""The processing pipeline: fixed per-file stages, run file by file or in phases.
+"""The transcribe pipeline: media files in, native and romanized SRTs out.
 
-Stage order for one file: prepare, audio, separate, native, roman, english, check,
-write. The native SRT is written at the end of `native`, roman and English as soon
-as they exist, so a later failure still leaves them. An exception in any stage marks
-that file failed ("<stage>: <error>") and the run continues with the next file.
+Stage order for one file: prepare, audio, separate, native, roman, write. The native
+SRT is written at the end of `native` and the romanized one as soon as it exists, so a
+later failure still leaves them. An exception in any stage marks that file failed
+("<stage>: <error>") and the run continues with the next file.
 
-The engines (Whisper, Demucs, Ollama, ffmpeg) are injected through `Engines`, so
+The engines (Whisper, Demucs, ffmpeg) are injected through `Engines`, so
 tests use fakes. Model files are verified by the engine constructors
 (`model_store.ensure_present` inside Transcriber and VocalSeparator); the runtime
 creates each engine at most once per run, so each model is hashed at most once.
@@ -14,7 +14,6 @@ creates each engine at most once per run, so each model is hashed at most once.
 from __future__ import annotations
 
 import tempfile
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,14 +27,10 @@ from audio_tool.transcribe.config import (
     SPLIT_QUIET_S,
     SPLIT_WINDOW_S,
 )
-from audio_tool.translate.config import PHASED_MODEL_BYTES
-from audio_tool.translate.check import check_translations
 from audio_tool.transcribe.guard import apply_guard, lrc_silence_flags
 from audio_tool.common.lrc import LrcLine, parse_lrc
-from audio_tool.translate.match_translation import match_published, read_published
-from audio_tool.common.pairing import pair_by_native as _pair_by_native
+from audio_tool.common.pairing import pair_by_native
 from audio_tool.common.models import LANGS, Caption, Flag, FlagReason, Lang, TrackKind, track_suffixes
-from audio_tool.translate.ollama_client import ChatClient, OllamaUnavailable
 from audio_tool.common.text import normalize_native
 from audio_tool.transcribe.romanize import romanize
 from audio_tool.common.scripts import detect_text_language
@@ -50,16 +45,12 @@ from audio_tool.common.sources import (
 )
 from audio_tool.common.sources import pair_published
 from audio_tool.transcribe.timing import apply_timing_rules
-from audio_tool.common.srt import apply_lyric_marks, format_timestamp, write_srt
+from audio_tool.common.srt import format_timestamp, write_srt
 from audio_tool.common.progress import FileResult, Status, UiLike
 from audio_tool.common.report import write_report
 from audio_tool.transcribe.engine import AlignedLine, fill_unplaced, Transcript
-from audio_tool.translate.translator import reading_speed_flags, translate_captions
 
 Energy = Callable[[float, float], float]
-
-_SWITCH_TRIES = 3
-_SWITCH_DELAY_S = 2.0
 
 
 # ------------------------------------------------------------------ interfaces
@@ -90,11 +81,6 @@ class AudioLike(Protocol):
     def extract_audio(self, src: Path, dst: Path, rate: int, channels: int) -> Path: ...
 
 
-class ChatClientWithSizes(ChatClient, Protocol):
-    def list_models(self) -> dict[str, int]: ...
-    def unload(self, model: str) -> None: ...
-
-
 @runtime_checkable
 class OnsetSource(Protocol):
     """Where the voice comes back in after a quiet stretch (separate.VocalEnergy)."""
@@ -107,92 +93,38 @@ class Engines:
     transcriber_factory: Callable[[], TranscriberLike]
     separator_factory: Callable[[], SeparatorLike]
     energy_factory: Callable[[Path], Energy]
-    ollama: ChatClientWithSizes
     audio: AudioLike
-    sleep: Callable[[float], None] = time.sleep
 
 
 @dataclass
 class RunOptions:
     music: bool = False
     lyrics: Path | None = None
-    translation: Path | None = None
     roman: Path | None = None
     realign: bool = False
-    check: bool = False
-    check_llm: str = "gpt-oss:20b"
     lang: Lang | None = None
     cantonese_style: Literal["yale", "jyutping"] = "yale"
     out: Path | None = None
     no_romaji: bool = False
-    no_translate: bool = False
-    llm: str = "qwen3.5:9b"
-    ollama_url: str = "http://localhost:11434"
     whisper_model: str = "large-v3"
     overwrite: bool = False
     quiet: bool = False
-    lyric_marks: Literal["none", "notes", "italic"] = "none"  # English track of songs, at write time
     timeline_start_s: float = 3600.0  # added to SRT times at write time only
 
 
 # ------------------------------------------------------------------ small helpers
 
 
-def needs_phased(opts: RunOptions, model_sizes: dict[str, int]) -> bool:
-    """True if the translation model, or with --check the check model, is too big to
-    sit in VRAM next to Whisper."""
-    models = [opts.llm] + ([opts.check_llm] if opts.check else [])
-    return any(model_sizes.get(m, 0) > PHASED_MODEL_BYTES for m in models)
-
-
 def existing_outputs(media: Path, out_dir: Path) -> list[Path]:
-    """Any `<stem>.<lang>[-suffix].srt` (lang in en, ja, ko, zh, yue) in `out_dir`."""
+    """The tracks this tool writes for `media` that are already in `out_dir`. English ones do not count."""
     if not out_dir.is_dir():
         return []
-    prefix = media.stem.casefold() + "."
-    found = []
-    for p in sorted(out_dir.iterdir()):
-        name = p.name.casefold()
-        if not (name.startswith(prefix) and name.endswith(".srt") and p.is_file()):
-            continue
-        rest = name[len(prefix) : -len(".srt")]
-        if any(rest == lang or rest.startswith(lang + "-") for lang in LANGS):
-            found.append(p)
-    return found
-
-
-class _SwitchRetry:
-    """Retries the first call after a model switch.
-
-    Ollama intermittently answers HTTP 500 when a model is loaded right after
-    another was unloaded. Later calls to the same model fail straight away.
-    """
-
-    def __init__(self, inner: ChatClient, sleep: Callable[[float], None]):
-        self._inner = inner
-        self._sleep = sleep
-        self._warm: str | None = None
-
-    def chat_json(
-        self, model: str, system: str, user: str, temperature: float = 0.2, schema: dict | None = None
-    ) -> str:
-        if model == self._warm:
-            return self._inner.chat_json(model, system, user, temperature, schema)
-        for attempt in range(_SWITCH_TRIES):
-            try:
-                reply = self._inner.chat_json(model, system, user, temperature, schema)
-            except OllamaUnavailable:
-                if attempt == _SWITCH_TRIES - 1:
-                    raise
-                self._sleep(_SWITCH_DELAY_S)
-            else:
-                self._warm = model
-                return reply
-        raise AssertionError("unreachable")
-
-    def forget(self, model: str) -> None:
-        if self._warm == model:
-            self._warm = None
+    suffixes = {
+        s for lang in LANGS for style in ("yale", "jyutping")
+        for kind, s in track_suffixes(lang, style).items() if kind != TrackKind.EN
+    }  # fmt: skip
+    names = {f"{media.stem}.{suffix}.srt".casefold() for suffix in suffixes}
+    return [p for p in sorted(out_dir.iterdir()) if p.name.casefold() in names and p.is_file()]
 
 
 def _place(lines: list[AlignedLine], duration: float) -> list[tuple[float, float]]:
@@ -216,16 +148,13 @@ def _place(lines: list[AlignedLine], duration: float) -> list[tuple[float, float
 
 @dataclass
 class _Published:
-    """Published lines for one track. `exact` lines come from a file and must match the
-    lyric count; embedded ones are already one entry (or None) per caption. On a
-    transcribed song the English lines are matched to the captions instead, and
-    `natives` holds the file's native lines by English line index."""
+    """Published romanization. `exact` lines come from their own file and must match the lyric
+    count; embedded ones are already one entry (or None) per caption."""
 
     lines: list[str | None]
     source: str
     name: str
     exact: bool
-    natives: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -248,17 +177,13 @@ class FileJob:
     lrc: list[LrcLine] | None = None
     lyric_total: int = 0
     pub_roman: _Published | None = None
-    pub_en: _Published | None = None
+    english_in: str | None = None  # a file that has published English, which translate can use
     sources: dict[TrackKind, str] = field(default_factory=dict)
     flags: list[Flag] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     native: list[Caption] = field(default_factory=list)
     plain: list[str] = field(default_factory=list)
     roman: list[Caption] = field(default_factory=list)
-    en: list[Caption] = field(default_factory=list)
-    en_plain: list[str] = field(default_factory=list)
-    en_published: list[bool] = field(default_factory=list)
-    checked: bool = False
 
     @property
     def alive(self) -> bool:
@@ -286,7 +211,6 @@ class _Runtime:
         self.opts = opts
         self.engines = engines
         self.ui = ui
-        self.chat = _SwitchRetry(engines.ollama, engines.sleep)
         self._transcriber: TranscriberLike | None = None
         self._separator: SeparatorLike | None = None
 
@@ -319,48 +243,38 @@ def _warn(job: FileJob, rt: _Runtime, message: str) -> None:
 # ------------------------------------------------------------------ stages
 
 
-def _sibling_text_lines(job: FileJob, rt: _Runtime, lrc_path: Path) -> tuple[_Published | None, _Published | None]:
-    """Published (roman, English) lines from a song.txt beside an .lrc lyrics file.
+def _read_sibling_text(job: FileJob, rt: _Runtime) -> None:
+    """Published lines from a song.txt beside an .lrc lyrics file: its romanization, and a note of its English.
 
     A sibling that is neither native/Latin pairs nor native/romanization/English
     triples is just lyrics (the .lrc already won) and contributes nothing, silently.
     """
     sibling = find_sibling_text(job.media)
     if sibling is None or job.lyrics is None:
-        return None, None
-    roman: list[str] | None = None
-    pairs = split_bilingual_txt(sibling)
-    if pairs is not None:
-        natives, english = pairs.lyrics, pairs.translation
-        shape = "native + Latin line pairs"
-    else:
-        triples = split_trilingual_txt(sibling)
-        if triples is None:
-            return None, None
-        natives, english, roman = triples.lyrics, triples.translation, triples.roman
-        shape = "native + romanization + English triples"
-    name = f"{sibling.name} ({shape})"
-    pairing = _pair_by_native(job.lyrics, natives)
+        return
+    if split_bilingual_txt(sibling) is not None:
+        job.english_in = sibling.name
+        return
+    triples = split_trilingual_txt(sibling)
+    if triples is None:
+        return
+    job.english_in = sibling.name
+    name = f"{sibling.name} (native + romanization + English triples)"
+    pairing = pair_by_native(job.lyrics, triples.lyrics)
     _warn(
         job, rt,
         f"{name}: {pairing.matched} of {len(job.lyrics)} lines matched "
         f"({pairing.exact} exact, {pairing.fragments} fragments, {pairing.joined} joined)",
     )  # fmt: skip
-    pub_en = _Published(pairing.values(english), "published", name, exact=False) if pairing.matched else None
-    pub_roman = None
-    if roman is not None and pairing.matched:
-        pub_roman = _Published(pairing.values(roman), "published", name, exact=False)
-    return pub_roman, pub_en
+    if pairing.matched:
+        job.pub_roman = _Published(pairing.values(triples.roman), "published", name, exact=False)
 
 
 def _read_lyrics(job: FileJob, rt: _Runtime, path: Path) -> None:
-    """Fill the job's lyrics and any roman/English lines embedded in the lyrics file."""
-    emb_roman: list[str | None] | None = None
-    emb_en: list[str | None] | None = None
-    emb_en_source = "lrc-embedded"
-    emb_en_name = path.name
-    emb_roman_source = "lrc-embedded"
-    emb_roman_name = path.name
+    """Fill the job's lyrics and any romanization embedded in the lyrics file."""
+    roman: list[str | None] | None = None
+    has_english = False
+    source, name = "published", path.name
     if path.suffix.lower() == ".lrc":
         result = parse_lrc("\n".join(read_lines(path)), job.duration)
         job.lrc = result.lines
@@ -369,26 +283,16 @@ def _read_lyrics(job: FileJob, rt: _Runtime, path: Path) -> None:
         job.flags += result.flags
         for w in result.warnings:
             _warn(job, rt, f"{path.name}: {w}")
-        if any(line.roman for line in result.lines):
-            emb_roman = [line.roman for line in result.lines]
-        if any(line.translation for line in result.lines):
-            emb_en = [line.translation for line in result.lines]
+        roman = [line.roman for line in result.lines]
+        has_english = any(line.translation for line in result.lines)
+        source = "lrc-embedded"
     else:
-        pairs = split_bilingual_txt(path)
-        if pairs is not None:
-            job.lyrics = pairs.lyrics
-            emb_en = list(pairs.translation)
-            emb_en_source = "published"
-            emb_en_name = f"{path.name} (native + Latin line pairs)"
+        if (pairs := split_bilingual_txt(path)) is not None:
+            job.lyrics, has_english = pairs.lyrics, True
             _warn(job, rt, f"{path.name} read as native + Latin line pairs; the Latin lines are the published translation")
         elif (triples := split_trilingual_txt(path)) is not None:
-            job.lyrics = triples.lyrics
-            emb_en = list(triples.translation)
-            emb_roman = list(triples.roman)
-            emb_roman_source = "published"
-            emb_roman_name = f"{path.name} (native + romanization + English triples)"
-            emb_en_source = "published"
-            emb_en_name = f"{path.name} (native + romanization + English triples)"
+            job.lyrics, roman, has_english = triples.lyrics, list(triples.roman), True
+            name = f"{path.name} (native + romanization + English triples)"
             _warn(job, rt, f"{path.name} read as native + romanization + English triples; the Latin lines are published")
         else:
             job.lyrics = read_lines(path)
@@ -398,15 +302,12 @@ def _read_lyrics(job: FileJob, rt: _Runtime, path: Path) -> None:
         job.lyrics = None
         job.lrc = None
         return
-    if emb_roman is not None:
-        job.pub_roman = _Published(emb_roman, emb_roman_source, emb_roman_name, exact=False)
-    if emb_en is not None:
-        job.pub_en = _Published(emb_en, emb_en_source, emb_en_name, exact=False)
+    if has_english:
+        job.english_in = path.name
+    if roman is not None and any(roman):
+        job.pub_roman = _Published(roman, source, name, exact=False)
     if path.suffix.lower() == ".lrc":  # the user's published lines beat those embedded in the .lrc
-        txt_roman, txt_en = _sibling_text_lines(job, rt, path)
-        job.pub_roman = txt_roman or job.pub_roman
-        job.pub_en = txt_en or job.pub_en
-    return None
+        _read_sibling_text(job, rt)
 
 
 def _stage_prepare(job: FileJob, rt: _Runtime) -> None:
@@ -419,32 +320,25 @@ def _stage_prepare(job: FileJob, rt: _Runtime) -> None:
             return
     sidecars = find_sidecars(job.media)
     lyrics_path = opts.lyrics or sidecars.lyrics
-    en_path = opts.translation or sidecars.translation
     roman_path = opts.roman or sidecars.roman
     job.duration = rt.engines.audio.probe_duration(job.media)
     if lyrics_path is not None:
         _read_lyrics(job, rt, lyrics_path)
+    if sidecars.translation is not None:
+        job.english_in = sidecars.translation.name
     job.music = opts.music or job.lyrics is not None
     job.lang = opts.lang
     if job.lang is None and job.lyrics is not None:
         job.lang = detect_text_language("\n".join(job.lyrics))
+    if roman_path is None:
+        return
     if job.lyrics is None:
-        # A transcribed song: the English file is matched to the captions; a romanization has nothing to pair with.
-        if en_path is not None and not opts.no_translate:
-            english, natives = read_published(en_path)
-            job.pub_en = _Published(list(english), "published", en_path.name, exact=False, natives=natives)
-        if roman_path is not None:
-            _warn(job, rt, f"published file ignored: no lyrics to pair with ({roman_path.name})")
-    if job.lyrics is not None and job.lang != "en":
+        _warn(job, rt, f"published file ignored: no lyrics to pair with ({roman_path.name})")
+    elif job.lang != "en" and not opts.no_romaji:
         # A file given by the user or found beside the media wins over embedded lines.
-        if en_path is not None and not opts.no_translate:
-            if job.pub_en is not None:
-                _warn(job, rt, f"{en_path.name} used instead of the lines embedded in the lyrics file")
-            job.pub_en = _Published(list(read_lines(en_path)), "published", en_path.name, exact=True)
-        if roman_path is not None and not opts.no_romaji:
-            if job.pub_roman is not None:
-                _warn(job, rt, f"{roman_path.name} used instead of the lines embedded in the lyrics file")
-            job.pub_roman = _Published(list(read_lines(roman_path)), "published", roman_path.name, exact=True)
+        if job.pub_roman is not None:
+            _warn(job, rt, f"{roman_path.name} used instead of the lines embedded in the lyrics file")
+        job.pub_roman = _Published(list(read_lines(roman_path)), "published", roman_path.name, exact=True)
 
 
 def _stage_audio(job: FileJob, rt: _Runtime) -> None:
@@ -535,13 +429,14 @@ def _stage_native(job: FileJob, rt: _Runtime) -> None:
     write_srt(job.srt_path(TrackKind.NATIVE, rt.opts), apply_timing_rules(job.native), rt.opts.timeline_start_s)
 
 
-def _published_for(job: FileJob, rt: _Runtime, pub: _Published | None, track: TrackKind) -> list[str | None] | None:
-    """Published text per caption, or None when there is none or it does not pair up."""
+def _published_roman(job: FileJob, rt: _Runtime) -> list[str | None] | None:
+    """Published romanization per caption, or None when there is none or it does not pair up."""
+    pub = job.pub_roman
     if pub is None:
         return None
     if not pub.exact:
         return pub.lines
-    lines, flag = pair_published(pub.lines, job.lyric_total, track, pub.name)  # type: ignore[arg-type]
+    lines, flag = pair_published(pub.lines, job.lyric_total, TrackKind.ROMAN, pub.name)  # type: ignore[arg-type]
     if flag is not None:
         job.flags.append(flag)
         _warn(job, rt, f"{FlagReason.PUBLISHED_IGNORED.value}: {flag.detail}")
@@ -561,7 +456,7 @@ def _stage_roman(job: FileJob, rt: _Runtime) -> None:
     assert job.lang is not None
     if job.lang == "en" or rt.opts.no_romaji:
         return
-    pub = _published_for(job, rt, job.pub_roman, TrackKind.ROMAN)
+    pub = _published_roman(job, rt)
     texts: list[str] = []
     for i, plain in enumerate(job.plain):
         if pub is not None and pub[i]:
@@ -579,89 +474,15 @@ def _stage_roman(job: FileJob, rt: _Runtime) -> None:
     write_srt(job.srt_path(TrackKind.ROMAN, rt.opts), apply_timing_rules(job.roman), rt.opts.timeline_start_s)
 
 
-def _english_matched(job: FileJob, rt: _Runtime) -> list[str]:
-    """English for a transcribed song with a published translation: LLM drafts for every
-    caption, then the file's lines matched to the captions; unmatched captions keep the draft."""
-    assert job.lang is not None and job.pub_en is not None
-    media = job.media
-    plain_caps = [Caption(c.start, c.end, t) for c, t in zip(job.native, job.plain)]
-    drafts = translate_captions(
-        rt.chat, rt.opts.llm, plain_caps, job.lang, job.mode,
-        lambda done, total: rt.ui.progress(media, done, total),
-    )  # fmt: skip
-    outcome = match_published(
-        rt.chat, rt.opts.llm, plain_caps, job.plain, drafts.texts, [t or "" for t in job.pub_en.lines],
-        job.lang, job.mode, file_natives=job.pub_en.natives,
-        on_batch=lambda done, total: rt.ui.progress(media, done, total),
-    )  # fmt: skip
-    # A caption that shows the file's English is not a failed or retried translation.
-    job.flags += [f for f, i in zip(drafts.flags, drafts.flagged) if not outcome.from_file[i]]
-    job.flags += outcome.flags
-    job.en_published = outcome.from_file
-    used = sum(outcome.from_file)
-    job.sources[TrackKind.EN] = f"published ({used}/{len(job.native)} captions from {job.pub_en.name})"
-    return outcome.texts
-
-
-def _stage_english(job: FileJob, rt: _Runtime) -> None:
-    assert job.lang is not None
-    if job.lang == "en" or rt.opts.no_translate:
-        return
-    if job.lyrics is None and job.pub_en is not None:
-        _finish_english(job, rt, _english_matched(job, rt))
-        return
-    pub = _published_for(job, rt, job.pub_en, TrackKind.EN) or [None] * len(job.native)
-    job.en_published = [bool(p) for p in pub]
-    texts = [p or "" for p in pub]
-    if not all(job.en_published):
-        media = job.media
-        plain_caps = [Caption(c.start, c.end, t) for c, t in zip(job.native, job.plain)]
-        outcome = translate_captions(
-            rt.chat, rt.opts.llm, plain_caps, job.lang, job.mode,
-            lambda done, total: rt.ui.progress(media, done, total), known=pub,
-        )  # fmt: skip
-        job.flags += outcome.flags  # captions with published English are neither sent nor flagged
-        texts = outcome.texts
-    job.sources[TrackKind.EN] = job.pub_en.source if job.pub_en and any(job.en_published) else "generated"
-    _finish_english(job, rt, texts)
-
-
-def _finish_english(job: FileJob, rt: _Runtime, texts: list[str]) -> None:
-    job.en_plain = texts
-    job.en = _derived(job, texts)
-    job.flags += reading_speed_flags(job.native, job.en)
-    marked = apply_lyric_marks(job.en, rt.opts.lyric_marks) if job.music else job.en
-    write_srt(job.srt_path(TrackKind.EN, rt.opts), apply_timing_rules(marked), rt.opts.timeline_start_s)
-
-
-def _stage_check(job: FileJob, rt: _Runtime) -> None:
-    if not rt.opts.check or not job.en or all(job.en_published):
-        return
-    media = job.media
-    skip = {i + 1 for i, published in enumerate(job.en_published) if published}  # 1-based numbers
-    plain_caps = [Caption(c.start, c.end, t) for c, t in zip(job.native, job.plain)]
-    job.flags += check_translations(
-        rt.chat, rt.opts.check_llm, plain_caps, job.en_plain, skip,
-        lambda done, total: rt.ui.progress(media, done, total), job.mode,
-    )  # fmt: skip
-    job.checked = True
-
-
 def _write_report(job: FileJob, opts: RunOptions) -> None:
     assert job.lang is not None
     models = {"whisper": opts.whisper_model}
     if job.music:
         models["demucs"] = "htdemucs"
-    if job.en and (job.lyrics is None or not all(job.en_published)):  # transcribed songs always get drafts
-        models["translate"] = opts.llm
-    if job.checked:
-        models["check"] = opts.check_llm
     by_track = {TrackKind.NATIVE: job.native}
     if job.roman:
         by_track[TrackKind.ROMAN] = job.roman
-    if job.en:
-        by_track[TrackKind.EN] = job.en
-    path = job.out_dir / f"{job.media.stem}.kanagul-report.txt"
+    path = job.out_dir / f"{job.media.stem}.transcribe-report.txt"
     offset = format_timestamp(opts.timeline_start_s)[:8] if opts.timeline_start_s else None
     note = f"Times below are relative to the audio; the SRTs are offset by {offset} for the Resolve timeline."
     write_report(
@@ -672,22 +493,27 @@ def _write_report(job: FileJob, opts: RunOptions) -> None:
 
 
 def _stage_write(job: FileJob, rt: _Runtime) -> None:
+    if job.lang != "en":
+        native = job.srt_path(TrackKind.NATIVE, rt.opts).name
+        if job.english_in:
+            _warn(job, rt, f"{job.english_in} has published English; run 'audio-tool translate' on {native} to use it")
+        english = job.srt_path(TrackKind.EN, rt.opts)
+        if english.exists():
+            _warn(job, rt, f"{english.name} may be out of date; refresh it with 'audio-tool translate --overwrite' on {native}")
     _write_report(job, rt.opts)  # the SRTs were written as each track appeared
 
 
 # ------------------------------------------------------------------ runners
 
 _Stage = tuple[str, Callable[[FileJob, _Runtime], None]]
-_FIRST: list[_Stage] = [
+_STAGES: list[_Stage] = [
     ("prepare", _stage_prepare),
     ("audio", _stage_audio),
     ("separate", _stage_separate),
     ("native", _stage_native),
     ("roman", _stage_roman),
+    ("write", _stage_write),
 ]
-_ENGLISH: list[_Stage] = [("english", _stage_english)]
-_CHECK: list[_Stage] = [("check", _stage_check)]
-_WRITE: list[_Stage] = [("write", _stage_write)]
 
 
 def _cleanup(job: FileJob, rt: _Runtime) -> None:
@@ -712,8 +538,8 @@ def _fail(job: FileJob, rt: _Runtime, message: str) -> None:
             pass
 
 
-def _run_stages(job: FileJob, rt: _Runtime, stages: list[_Stage]) -> None:
-    for name, fn in stages:
+def _run_stages(job: FileJob, rt: _Runtime) -> None:
+    for name, fn in _STAGES:
         if not job.alive:
             return
         rt.ui.stage(job.media, name)
@@ -734,52 +560,17 @@ def _finish(job: FileJob, rt: _Runtime) -> FileResult:
     return result
 
 
-def _model_sizes(rt: _Runtime) -> dict[str, int]:
-    if rt.opts.no_translate and not rt.opts.check:  # Ollama is not used at all
-        return {}
-    try:
-        return rt.engines.ollama.list_models()
-    except OllamaUnavailable as e:
-        rt.ui.warn(f"could not list Ollama models: {e}")
-        return {}
-
-
 def run(inputs: list[Path], opts: RunOptions, engines: Engines, ui: UiLike) -> list[FileResult]:
     rt = _Runtime(opts, engines, ui)
-    jobs = [
-        FileJob(m, opts.out or m.parent, i, len(inputs)) for i, m in enumerate(inputs, start=1)
-    ]
+    jobs = [FileJob(m, opts.out or m.parent, i, len(inputs)) for i, m in enumerate(inputs, start=1)]
     results: list[FileResult] = []
     try:
-        if needs_phased(opts, _model_sizes(rt)):
-            results = _run_phased(jobs, rt)
-        else:
-            for job in jobs:
-                ui.file_start(job.media, job.index, job.total)
-                _run_stages(job, rt, _FIRST + _ENGLISH + _CHECK + _WRITE)
-                results.append(_finish(job, rt))
+        for job in jobs:
+            ui.file_start(job.media, job.index, job.total)
+            _run_stages(job, rt)
+            results.append(_finish(job, rt))
     finally:
         rt.close_engines()
         for job in jobs:
             _cleanup(job, rt)
     return results
-
-
-def _run_phased(jobs: list[FileJob], rt: _Runtime) -> list[FileResult]:
-    for job in jobs:
-        rt.ui.file_start(job.media, job.index, job.total)
-        _run_stages(job, rt, _FIRST)
-    rt.close_engines()
-    for job in jobs:
-        _run_stages(job, rt, _ENGLISH)
-    if rt.opts.check:
-        try:
-            rt.engines.ollama.unload(rt.opts.llm)
-        except OllamaUnavailable as e:
-            rt.ui.warn(f"could not unload {rt.opts.llm}: {e}")
-        rt.chat.forget(rt.opts.llm)
-    for job in jobs:
-        _run_stages(job, rt, _CHECK)
-    for job in jobs:
-        _run_stages(job, rt, _WRITE)
-    return [_finish(job, rt) for job in jobs]

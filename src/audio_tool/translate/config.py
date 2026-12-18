@@ -11,4 +11,3 @@ MATCH_NATIVE_SIM = 0.6  # native-text similarity at which a caption takes a file
 DEFAULT_LLM = "qwen3.5:9b"
 DEFAULT_CHECK_LLM = "gpt-oss:20b"
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
-PHASED_MODEL_BYTES = 8 * 1024**3

@@ -32,8 +32,9 @@ class FakeAudio:
 
 
 class FakeTranscriber:
-    def __init__(self, events, lang="ja", words=None, aligned=None):
+    def __init__(self, events, lang="ja", words=None, aligned=None, crash=None):
         self.events = events
+        self.crash = crash
         self.lang = lang
         self.words = JA_WORDS if words is None else words
         self.aligned = aligned
@@ -47,6 +48,8 @@ class FakeTranscriber:
         return self.lang
 
     def transcribe(self, wav16, lang, vad, on_progress, condition_on_previous_text=True, low_conf_logprob=None):
+        if self.crash:
+            raise self.crash
         self.condition_calls.append(condition_on_previous_text)
         self.threshold_calls.append(low_conf_logprob)
         self.events.append("transcribe")
@@ -167,3 +170,15 @@ def timing_lines(path: Path):
 
 def texts(path: Path):
     return ["\n".join(b[2:]) for b in srt_blocks(path)]
+
+
+class InstalledModels:
+    """An Ollama client that only lists models; both default models unless some are named."""
+
+    def __init__(self, *names, down=False):
+        self.names, self.down = names or ("qwen3.5:9b", "gpt-oss:20b"), down
+
+    def list_models(self):
+        if self.down:
+            raise OllamaUnavailable("connection refused")
+        return dict.fromkeys(self.names, 1)
