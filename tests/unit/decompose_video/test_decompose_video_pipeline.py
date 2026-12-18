@@ -80,3 +80,38 @@ def test_big_files_stay_readable(tmp_path, monkeypatch):
 def test_names_follow_the_out_folder(tmp_path):
     [res] = _run([video(tmp_path / "宇多田 [live].mp4")], out=tmp_path / "out")
     assert res.written == [tmp_path / "out" / "宇多田 [live].audio.wav"] and res.written[0].is_file()
+
+
+def test_a_cut_off_video_is_saved_with_a_warning(tmp_path):
+    """ffmpeg exits 0 on a partly downloaded file, so a short result must not look like a whole one."""
+    whole = video(tmp_path / "whole.mkv", seconds=20)
+    cut = tmp_path / "cut.mkv"
+    cut.write_bytes(whole.read_bytes()[: whole.stat().st_size // 3])
+    ui = FakeUi()
+    first, second = _run([cut, whole], ui)
+    got = sf.info(str(first.written[0])).duration
+    assert first.status == "ok" and 2 < got < 15
+    assert first.message == f"may be incomplete: {got:.1f} s of audio, but the file says 20.0 s"
+    assert second.message == ""
+    assert [done for _, done, total in ui.progressed if done == total] == [pytest.approx(20.0, abs=0.1)]  # only the whole one gets to 100 %
+
+
+def test_decoding_errors_are_mentioned(tmp_path, monkeypatch):
+    """Damage that does not shorten the audio: ffmpeg only says so."""
+    real = audio._run_with_progress
+    monkeypatch.setattr(audio, "_run_with_progress", lambda *a: (real(*a)[0], b"[aac] Invalid data found\n"))
+    [res] = _run([video(tmp_path / "clip.mp4")])
+    assert res.status == "ok" and res.message == "may be damaged: ffmpeg reported errors while reading it"
+
+
+def test_an_empty_audio_track_fails(tmp_path):
+    (tmp_path / "empty.raw").write_bytes(b"")
+    clip = tmp_path / "clip.mkv"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10:d=1", "-f", "s16le", "-ar", "44100",
+         "-ac", "2", "-i", str(tmp_path / "empty.raw"), "-map", "0", "-map", "1", "-c:a", "pcm_s16le", str(clip)],
+        check=True,
+    )  # fmt: skip
+    [res] = _run([clip])
+    assert res.status == "failed" and "clip.mkv: the audio is empty" in res.message
+    assert not (tmp_path / "clip.audio.wav").exists()

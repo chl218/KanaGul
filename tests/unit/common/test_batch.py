@@ -154,3 +154,10 @@ def test_nothing_is_created_for_a_skipped_or_refused_file(tmp_path):
     blocked.write_bytes(b"x")  # --out names a file, not a folder
     [res] = _run([song], Work(), out=blocked)
     assert res.status == "failed" and res.message
+
+
+def test_a_failed_input_does_not_keep_its_name(tmp_path):
+    inputs = _files(tmp_path, "a.mkv", "a.mp4", "a.webm")
+    first, second, third = _run(inputs, Work(crash_on=["a.mkv"]))
+    assert [r.status for r in (first, second, third)] == ["failed", "ok", "failed"]
+    assert "already made from a.mp4" in third.message

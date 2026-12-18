@@ -51,12 +51,14 @@ def run_batch(
     given = {_key(m) for m in inputs}
     claimed: dict[str, Path] = {}  # output -> the input that makes it
 
+    def outputs(media: Path) -> list[Path]:
+        return [(out or media.parent) / name for name in names(media)]
+
     def one(media: Path) -> SavedResult:
-        targets = [(out or media.parent) / name for name in names(media)]
+        targets = outputs(media)
         for t in targets:
             if _key(t) in claimed:
                 return SavedResult(media, "failed", [], f"{t.name} is already made from {claimed[_key(t)].name}")
-        claimed.update({_key(t): media for t in targets})
         if overwrite:
             for t in targets:
                 if _key(t) in given:
@@ -77,6 +79,9 @@ def run_batch(
     results = []
     for index, media in enumerate(inputs, start=1):
         ui.file_start(media, index, len(inputs))
-        results.append(one(media))
+        result = one(media)
+        if result.status != "failed":  # a failed input leaves its names to a later one
+            claimed.update({_key(t): media for t in outputs(media)})
+        results.append(result)
         ui.file_finish(results[-1])
     return results

@@ -6,6 +6,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 
+_SHORT_S = 1.0  # audio this much shorter than recorded is worth a warning; encoders round by far less
+
+
 class MediaError(Exception):
     """A media file could not be read or converted."""
 
@@ -75,23 +78,21 @@ def _run_with_progress(args: list[str], on_progress: Callable[[float], None]) ->
         return proc.returncode, err.read()
 
 
-def extract_audio(
+def _decode(
     src: Path,
     dst: Path,
     rate: int | None,
     channels: int | None,
-    on_progress: Callable[[float], None] | None = None,
-) -> Path:
-    """Decode the first audio stream to 16-bit PCM WAV.
-
-    `rate` and `channels` of None keep the source's. `on_progress` gets the seconds done so far.
-    """
+    on_progress: Callable[[float], None] | None,
+    codec: str = "pcm_s16le",
+) -> str:
+    """Decode the first audio stream to WAV; return what ffmpeg complained about, which it may do and still succeed."""
     shape = [] if channels is None else ["-ac", str(channels)]
     shape += [] if rate is None else ["-ar", str(rate)]
     args = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(src), "-map", "0:a:0", "-vn",
-        *shape, "-c:a", "pcm_s16le",
+        *shape, "-c:a", codec,
         "-f", "wav", "-rf64", "auto", str(dst),  # named here, as dst may be a .part; RF64 once past 4 GB
     ]  # fmt: skip
     try:
@@ -104,4 +105,53 @@ def extract_audio(
         raise MediaError(f"{src.name}: cannot run ffmpeg ({e})") from e
     if code != 0:
         raise MediaError(f"{src.name}: ffmpeg failed: {_tail(err)}")
+    return _tail(err)
+
+
+def extract_audio(
+    src: Path,
+    dst: Path,
+    rate: int | None,
+    channels: int | None,
+    on_progress: Callable[[float], None] | None = None,
+) -> Path:
+    """Decode the first audio stream to 16-bit PCM WAV.
+
+    `rate` and `channels` of None keep the source's. `on_progress` gets the seconds done so far.
+    """
+    _decode(src, dst, rate, channels, on_progress)
     return dst
+
+
+def extract_checked(
+    src: Path,
+    dst: Path,
+    rate: int | None,
+    channels: int | None,
+    on_progress: Callable[[float, float], None],
+    *,
+    floating: bool = False,
+) -> tuple[float, str]:
+    """Like extract_audio, but also return the seconds written and a warning if the file seems damaged, or "".
+
+    ffmpeg succeeds on a cut-off or damaged file and writes what it could read. `on_progress` gets
+    (seconds done, total), and is not called if the file does not record its length. `floating`
+    writes 32-bit float, which keeps sound above full volume that 16-bit would cut off.
+    """
+    import soundfile as sf
+
+    known = duration_if_known(src)
+
+    def report(seconds: float) -> None:
+        if known is not None:
+            on_progress(min(seconds, known), known)
+
+    errors = _decode(src, dst, rate, channels, report, "pcm_f32le" if floating else "pcm_s16le")
+    length = sf.info(str(dst)).duration
+    if not length:
+        raise MediaError(f"{src.name}: the audio is empty")
+    if known is not None and length < known - _SHORT_S:
+        return length, f"may be incomplete: {length:.1f} s of audio, but the file says {known:.1f} s"
+    if known is not None:
+        report(known)
+    return length, "may be damaged: ffmpeg reported errors while reading it" if errors else ""

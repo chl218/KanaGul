@@ -142,3 +142,25 @@ def test_progress_for_each_stage(tmp_path):
         seen = [(done, total) for name, done, total in ui.progressed if name == stage]
         assert [d for d, _ in seen] == sorted(d for d, _ in seen)
         assert seen[-1] == (1.0, 1.0)
+
+
+def test_a_cut_off_song_is_split_with_a_warning(tmp_path):
+    song = tmp_path / "song.flac"
+    rng = np.random.default_rng(1)
+    sf.write(song, rng.uniform(-0.5, 0.5, (44100 * 10, 2)), 44100)
+    song.write_bytes(song.read_bytes()[: song.stat().st_size // 2])
+    [res] = _run([song], FakeModel(share=3.0))
+    assert res.status == "ok"
+    assert "may be incomplete" in res.message and "the file says 10.0 s" in res.message
+    assert "turned down" in res.message  # one note does not hide the other
+
+
+def test_a_song_above_full_volume_is_not_clipped_first(tmp_path):
+    """MP3 and float files can decode above full volume. It must be turned down, not cut off."""
+    song = tmp_path / "song.wav"
+    tone = np.stack([sine(1.0, 2.0)] * 2, axis=1)
+    sf.write(song, tone, 44100, subtype="FLOAT")
+    [res] = _run([song], FakeModel(share=0.25))
+    assert "turned down 3.5 dB" in res.message  # the music peaks at 1.5
+    both = sum(sf.read(str(p))[0] for p in res.written)
+    assert np.abs(both - tone * (32767 / 32768 / 1.5)).max() <= 1.1 / 32768

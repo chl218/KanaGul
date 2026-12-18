@@ -29,24 +29,6 @@ class Separator(Protocol):
     def close(self) -> None: ...
 
 
-def _extract(media: Path, dst: Path, ui: UiLike) -> float:
-    """Decode `media` to `dst` and return its length in seconds."""
-    import soundfile as sf
-
-    known = audio.duration_if_known(media)
-
-    def report(seconds: float) -> None:
-        if known is not None:
-            ui.progress(media, min(seconds, known), known)
-
-    audio.extract_audio(media, dst, _RATE, 2, report)
-    length = sf.info(str(dst)).frames / _RATE
-    if not length:
-        raise audio.MediaError(f"{media.name}: the audio is empty")
-    ui.progress(media, length, length)
-    return length
-
-
 def _turned_down(gain: float) -> str:
     if gain >= 1.0:
         return ""
@@ -64,7 +46,10 @@ def run(
         with tempfile.TemporaryDirectory(prefix="audio-tool-", ignore_cleanup_errors=True) as tmp:
             mix = Path(tmp) / "mix.wav"
             ui.stage(media, "audio")
-            length = _extract(media, mix, ui)
+            # Float, because loud songs decode above full volume and 16-bit would cut that off.
+            length, warning = audio.extract_checked(
+                media, mix, _RATE, 2, lambda done, total: ui.progress(media, done, total), floating=True
+            )
 
             def report(seconds: float) -> None:
                 ui.progress(media, min(seconds, length), length)
@@ -80,7 +65,7 @@ def run(
                 gain = save_stems(
                     mix, vocals, vocals_to=parts.get(_VOCALS), music_to=parts.get(_MUSIC), on_progress=report
                 )
-        return _turned_down(gain)
+        return "; ".join(note for note in (warning, _turned_down(gain)) if note)
 
     try:
         return run_batch(

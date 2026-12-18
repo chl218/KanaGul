@@ -129,6 +129,9 @@ The files they write are not taken for new songs when you run a tool on the same
 `song`) is beside them. `transcribe` also leaves out `clip.audio.wav` while the video is beside it. Naming a
 file directly always works.
 
+A cut-off or damaged file is saved as far as it can be read, and the summary says `may be incomplete` or
+`may be damaged`. Check for those before training on the result.
+
 Two inputs that would write the same file, such as `song.mp3` and `song.flac`, do not overwrite each
 other: the second one fails with a message.
 

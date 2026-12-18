@@ -27,12 +27,13 @@ def _needs_cuda():
         pytest.skip("needs CUDA")
 
 
-def _read(path: Path):
+def _read(path: Path, subtype: str = "PCM_16"):
+    """In 16-bit steps."""
     import soundfile as sf
 
-    pcm, rate = sf.read(str(path), dtype="int16", always_2d=True)
-    assert rate == 44100 and pcm.shape[1] == 2 and sf.info(str(path)).subtype == "PCM_16"
-    return pcm.astype(np.float64)
+    pcm, rate = sf.read(str(path), dtype="float64", always_2d=True)
+    assert rate == 44100 and pcm.shape[1] == 2 and sf.info(str(path)).subtype == subtype
+    return pcm * 32768
 
 
 def _names(folder: Path) -> list[str]:
@@ -45,14 +46,14 @@ def test_song_splits_and_adds_back(tmp_path):
     song = Path(shutil.copy(FIRST_LOVE, tmp_path / "song.mp3"))
     decoded = tmp_path / "decoded.wav"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(song), "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(decoded)],
+        ["ffmpeg", "-v", "error", "-i", str(song), "-ac", "2", "-ar", "44100", "-c:a", "pcm_f32le", str(decoded)],
         check=True,
     )
     torch.cuda.reset_peak_memory_stats()
     started = time.perf_counter()
     assert main(["decompose-song", str(song)]) == 0
     took = time.perf_counter() - started
-    mix, vocals, music = _read(decoded), _read(tmp_path / "song.vocals.wav"), _read(tmp_path / "song.music.wav")
+    mix, vocals, music = _read(decoded, "FLOAT"), _read(tmp_path / "song.vocals.wav"), _read(tmp_path / "song.music.wav")
     assert len(vocals) == len(music) == len(mix)
 
     both = vocals + music
