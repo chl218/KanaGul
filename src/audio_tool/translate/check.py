@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Literal
 
 from audio_tool.common.models import Caption, Flag, FlagReason, TrackKind
+from audio_tool.translate.config import STANZA_GAP_S
 from audio_tool.translate.ollama_client import ChatClient, OllamaUnavailable
 from audio_tool.translate.translator import plan_groups
 
@@ -99,6 +100,7 @@ def check_translations(
     skip: set[int],
     on_batch: Callable[[int, int], None] | None = None,
     mode: Literal["speech", "music"] = "speech",
+    stanza_gap: float = STANZA_GAP_S,
 ) -> list[Flag]:
     """Check English against native captions. `skip` holds 1-based caption numbers to leave out.
 
@@ -106,7 +108,7 @@ def check_translations(
     perspective and stiffness findings are flagged too.
     """
     work = [i for i in range(len(captions)) if i + 1 not in skip]
-    batches = plan_groups(captions, work, mode)
+    batches = plan_groups(captions, work, mode, stanza_gap)
     flags: list[Flag] = []
     dead = False
 

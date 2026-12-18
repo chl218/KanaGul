@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from audio_tool.translate.config import MATCH_MARGIN, MATCH_NATIVE_SIM
+from audio_tool.translate.config import MATCH_MARGIN, MATCH_NATIVE_SIM, STANZA_GAP_S
 from audio_tool.common.models import Caption, Flag, FlagReason, Lang, TrackKind
 from audio_tool.translate.ollama_client import ChatClient, OllamaUnavailable
 from audio_tool.common.scripts import is_latin_only
@@ -196,6 +196,7 @@ def match_published(
     mode: Literal["speech", "music"],
     file_natives: dict[int, str] | None = None,
     on_batch: Callable[[int, int], None] | None = None,
+    stanza_gap: float = STANZA_GAP_S,
 ) -> MatchOutcome:
     """English per caption from the published file where it matches, else the draft.
 
@@ -208,7 +209,7 @@ def match_published(
     native_keys = {k: normalize_for_match(t) for k, t in file_natives.items()}
     found: list[list[int] | None] = [None] * count  # proposed 0-based lines per caption
 
-    groups = plan_groups(captions, list(range(count)), mode) if file_lines else []
+    groups = plan_groups(captions, list(range(count)), mode, stanza_gap) if file_lines else []
     system = _system_prompt(lang, mode)
     dead = False
     for g, group in enumerate(groups, start=1):

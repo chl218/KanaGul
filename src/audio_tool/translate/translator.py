@@ -32,10 +32,12 @@ class TranslationOutcome:
 # ------------------------------------------------------------------ grouping
 
 
-def plan_groups(captions: list[Caption], work: list[int], mode: str) -> list[list[int]]:
+def plan_groups(
+    captions: list[Caption], work: list[int], mode: str, stanza_gap: float = STANZA_GAP_S
+) -> list[list[int]]:
     """Split the caption indices in `work` into the groups sent as one request each.
 
-    Music: stanzas, a new one after a vocal gap >= STANZA_GAP_S (measured from the end of
+    Music: stanzas, a new one after a vocal gap >= `stanza_gap` (measured from the end of
     the previous caption, whatever it was) or after STANZA_MAX captions. Speech: batches.
     """
     if mode != "music":
@@ -46,7 +48,7 @@ def plan_groups(captions: list[Caption], work: list[int], mode: str) -> list[lis
     for i, cap in enumerate(captions):
         if i in wanted:
             gap = None if prev_end is None else cap.start - prev_end
-            if not groups or (gap is not None and gap >= STANZA_GAP_S) or len(groups[-1]) >= STANZA_MAX:
+            if not groups or (gap is not None and gap >= stanza_gap) or len(groups[-1]) >= STANZA_MAX:
                 groups.append([])
             groups[-1].append(i)
         prev_end = cap.end if prev_end is None else max(prev_end, cap.end)
@@ -268,6 +270,7 @@ def translate_captions(
     mode: Literal["speech", "music"],
     on_batch: Callable[[int, int], None] | None = None,
     known: Sequence[str | None] | None = None,
+    stanza_gap: float = STANZA_GAP_S,
 ) -> TranslationOutcome:
     """Translate every caption. Output has the same length and order as `captions`.
 
@@ -311,7 +314,7 @@ def translate_captions(
     if mode == "music" and work:
         meaning = _meaning_pass(client, model, lang, [captions[i].text for i in work])
 
-    batches = plan_groups(captions, work, mode)
+    batches = plan_groups(captions, work, mode, stanza_gap)
     dead = False
     previous: list[str] = []  # the last group's finished English, as the reference block
     for b, items in enumerate(batches, start=1):
