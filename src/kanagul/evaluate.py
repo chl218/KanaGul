@@ -921,6 +921,7 @@ def run_song(
     judge_model: str = JUDGE_MODEL,
     keep: bool = False,
     published: bool = False,
+    judge_sleep: Callable[[float], None] = time.sleep,
 ) -> SongResult | None:
     """Run kanagul on the mp3 alone (no sidecars), then score it. None if the mp3 or references are missing.
 
@@ -979,14 +980,25 @@ def run_song(
         reference, kind = refs.texts, "lrc"
     transcription = transcription_result(hyp, reference, (sum(sp is not None for sp in spans) / len(spans) if spans else 0.0), refs.native, kind, convert)
     units, unplaced = english_units(spans, ref_spans, refs.english, refs.native)
+    from kanagul.ollama_client import OllamaUnavailable
+
     stats = JudgeStats()
+    judge_down: list[str] = []
+
+    def judge(items: list[tuple[str, str, str]]) -> list[Verdict | None]:
+        """The judge's verdicts; if Ollama still fails after the server retries, every item is unjudged."""
+        try:
+            return judge_with_ollama(client, judge_model, items, sleep=judge_sleep, stats=stats)
+        except OllamaUnavailable as e:
+            judge_down.append(str(e))
+            stats.unjudged += len(items)
+            return [None] * len(items)
+
+    translation = translation_accuracy(units, english, judge, _native_texts(english, native), convert)
     try:
-        translation = translation_accuracy(
-            units, english, lambda items: judge_with_ollama(client, judge_model, items, stats=stats),
-            _native_texts(english, native), convert,
-        )
-    finally:
         client.unload(judge_model)
+    except OllamaUnavailable:
+        pass  # a failed unload must not stop the evaluation
     roman_acc = roman_accuracy([c.text for c in roman], refs.roman) if refs.roman else None
     result = SongResult(
         spec.stem, spec.lang, len(native), seconds, code, onset, coverage, transcription, translation,
@@ -998,4 +1010,5 @@ def run_song(
         result.published = published_match(units, english, _native_texts(english, native), convert)
         result.published.from_file, result.published.fallback = published_counts(report_text)
     result.notes = [m for m in failures(result) if "unreliable" in m or "unjudged" in m]
+    result.notes += [f"judge unavailable after server retries ({e}); this song's translation items are unjudged" for e in judge_down]
     return result

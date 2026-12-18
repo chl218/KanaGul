@@ -655,3 +655,28 @@ def test_run_song_without_published_has_no_published_result(tmp_path, monkeypatc
     res, _ = _run(tmp_path, monkeypatch, keep=False)
     assert res.published is None
     assert "published match" not in ev.format_result(res)
+
+
+def test_judge_500_is_retried_then_the_songs_items_are_unjudged_and_the_run_continues(tmp_path, monkeypatch):
+    class Down(_AutoClient):
+        calls = 0
+
+        def chat_json(self, model, system, user, temperature=0.2, schema=None):
+            Down.calls += 1
+            raise OllamaUnavailable("Ollama answered HTTP 500 for /api/chat")
+
+        def unload(self, model):
+            raise OllamaUnavailable("down")
+
+    sleeps = []
+    _run(tmp_path, monkeypatch, keep=False)  # installs the fake CLI and the sample files
+    spec = ev.SongSpec("song", "ja", "ja-romaji")
+    samples = tmp_path / "s2"
+    samples.mkdir()
+    for f in (tmp_path / "samples").iterdir():
+        (samples / f.name).write_bytes(f.read_bytes())
+    res = ev.run_song(spec, samples, tmp_path / "w2", Down(), judge_sleep=sleeps.append)
+    assert Down.calls == 4 and len(sleeps) == 3  # the usual server retries
+    assert res is not None and res.translation.unjudged == 2 and res.translation.total == 0
+    assert any("judge unavailable" in n for n in res.notes)
+    assert any("unjudged" in m for m in ev.failures(res))
