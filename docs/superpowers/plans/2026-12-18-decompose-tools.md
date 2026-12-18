@@ -1,4 +1,4 @@
-# decompose-song and decompose-video Implementation Plan
+# decompose-song and decompose-video implementation plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -24,13 +24,13 @@
 
 ## Review Focus
 
-1. **Ctrl+C or a crash while writing:** no partial WAV under a final name, and an older output survives an interrupted `--overwrite`. Pinned in Task 5.
-2. **A video whose length is not recorded** (browser and screen recordings in `.webm`/`.mkv`): still extracted, with a moving bar instead of a percentage. Pinned in Tasks 2 and 6.
-3. **`--overwrite` with both `a.mp3` and `a.vocals.wav` given as inputs:** an input is never overwritten. Pinned in Task 5.
-4. **Loud songs whose vocals or music exceed full volume:** both files are turned down equally, never clipped, also when only one file is being written. Pinned in Task 7.
-5. **Very long videos** (over 4 GB of WAV): the file stays readable. Pinned in Task 6.
+1. Ctrl+C or a crash while writing: no partial WAV under a final name, and an older output survives an interrupted `--overwrite`. Pinned in Task 5.
+2. A video whose length is not recorded (browser and screen recordings in `.webm`/`.mkv`): still extracted, with a moving bar instead of a percentage. Pinned in Tasks 2 and 6.
+3. `--overwrite` with both `a.mp3` and `a.vocals.wav` given as inputs: an input is never overwritten. Pinned in Task 5.
+4. Loud songs whose vocals or music exceed full volume: both files are turned down equally, never clipped, also when only one file is being written. Pinned in Task 7.
+5. Very long videos (over 4 GB of WAV): the file stays readable. Pinned in Task 6.
 
-## File Structure
+## File structure
 
 ```
 src/audio_tool/
@@ -47,8 +47,6 @@ tests/gpu/           test_decompose_gpu
 ```
 
 Test file names must stay unique across folders, because there are no `__init__.py` files under `tests/`.
-
----
 
 ### Task 1: Move the shared code to common
 
@@ -78,8 +76,6 @@ def hinted(factory: Callable[[], T], failures: list[Exception]) -> Callable[[], 
 - [ ] **Step 4:** Run `uv run pytest -q`. Expected: the same count passes, including `test_importing_does_not_load_the_engines`, `test_translate_loads_no_audio_libraries` and the import-boundary test.
 - [ ] **Step 5:** Run `git diff -M --stat HEAD`. Expected: the four files show as renames with only import lines changed, apart from `separate.py` losing `VocalEnergy`.
 - [ ] **Step 6: Commit** `Move separation, ffmpeg and model store to common`.
-
----
 
 ### Task 2: Progress from ffmpeg and from separation
 
@@ -119,8 +115,6 @@ class VocalSeparator:
 - [ ] **Step 4:** Run `uv run pytest -q`. Expected: all pass.
 - [ ] **Step 5: Commit** `Real progress for extracting audio and separating vocals`.
 
----
-
 ### Task 3: The vocals model
 
 **Files:**
@@ -148,8 +142,6 @@ It is the fourth model of `htdemucs_ft`, whose weights give it alone the vocals,
 - [ ] **Step 3: Implement.** Replace the module constant `_CHECKPOINT` with a lookup in the model's manifest. `setup` needs no change because it walks `MANIFESTS`. Add the new name to `test_setup_live.py`.
 - [ ] **Step 4:** Run `uv run pytest -q`. Expected: all pass.
 - [ ] **Step 5: Commit** `Pin the htdemucs_ft vocals model`.
-
----
 
 ### Task 4: Folder rules for the new files
 
@@ -186,8 +178,6 @@ Patterns follow the same rules. Naming any of these files directly is accepted b
 - [ ] **Step 3: Implement.** `SONG_INPUTS` uses kinds `("vocals", "music")` and only `AUDIO_EXTS` in folders and patterns; its `what` is `audio files`. `VIDEO_INPUTS` uses only `VIDEO_EXTS`; its `what` is `video files`.
 - [ ] **Step 4:** Run `uv run pytest -q`. Expected: all pass.
 - [ ] **Step 5: Commit** `Folder runs skip split-off audio beside its source`.
-
----
 
 ### Task 5: Batch runner and safe writing
 
@@ -238,8 +228,6 @@ def run_batch(inputs: list[Path], *, out: Path | None, overwrite: bool, names: C
 - [ ] **Step 4:** Run `uv run pytest -q`. Expected: all pass.
 - [ ] **Step 5: Commit** `Batch runner that never leaves half-written files`.
 
----
-
 ### Task 6: decompose-video
 
 **Files:**
@@ -270,8 +258,6 @@ Extend `TOOLS` in the boundary test, the import-without-engines test and the hel
 - [ ] **Step 3: Implement.** One stage, `audio`. ffmpeg writes to the `.part` name, so `extract_audio` must pass `-f wav`. Help: required `files`; Output group with `--out`, `--overwrite`, `--quiet`, `-h`; examples `audio-tool decompose-video clip.mp4` and `audio-tool decompose-video videos/ --out audio`. The description says only the first audio track is read.
 - [ ] **Step 4:** Run `uv run pytest -q`, then `uv run audio-tool --help` and `uv run audio-tool decompose-video --help`. Expected: all pass; the tool is listed; one line per flag.
 - [ ] **Step 5: Commit** `audio-tool decompose-video`.
-
----
 
 ### Task 7: decompose-song
 
@@ -320,8 +306,6 @@ CLI tests: flags reach the run, and `--quiet` reaches `Ui`; a missing `htdemucs_
   - The CLI sets `HF_HUB_OFFLINE=1` like `transcribe`. Help has the same groups as `decompose-video`; the description says vocals include every voice and its reverb. Examples: `audio-tool decompose-song song.mp3` and `audio-tool decompose-song album/ --out stems`.
 - [ ] **Step 4:** Run `uv run pytest -q` and look at `uv run audio-tool decompose-song --help`. Expected: all pass.
 - [ ] **Step 5: Commit** `audio-tool decompose-song`.
-
----
 
 ### Task 8: Prove it on real songs, document, install
 

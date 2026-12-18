@@ -1,4 +1,4 @@
-# audio-tool Split Implementation Plan
+# audio-tool split implementation plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -25,13 +25,13 @@
 
 ## Review Focus
 
-1. **SRT captions with no words** (empty, `♪`, numbers only): kept as they are, never sent to the model, caption count unchanged. Pinned in Task 6.
-2. **SRTs made by other programs** (BOM, LF endings, position data after the end time): read normally. Pinned in Task 4.
-3. **SRTs kept away from their lyrics**, as after `transcribe --out subs`: the song is treated as speech unless `--music` is given, so the summary must say `as speech` or `as song`. Pinned in Task 6.
-4. **Overlapping or out-of-order captions:** output keeps the input's order and times. Pinned in Task 6.
-5. **Names with extra dots or unusual case** (`BIGBANG.-.Blue.ko.srt`, `song.JA.srt`, `my.trip-en.srt`): only a real final language suffix is removed, and only real generated tracks are refused. Pinned in Task 4.
+1. SRT captions with no words (empty, `♪`, numbers only): kept as they are, never sent to the model, caption count unchanged. Pinned in Task 6.
+2. SRTs made by other programs (BOM, LF endings, position data after the end time): read normally. Pinned in Task 4.
+3. SRTs kept away from their lyrics, as after `transcribe --out subs`: the song is treated as speech unless `--music` is given, so the summary must say `as speech` or `as song`. Pinned in Task 6.
+4. Overlapping or out-of-order captions: output keeps the input's order and times. Pinned in Task 6.
+5. Names with extra dots or unusual case (`BIGBANG.-.Blue.ko.srt`, `song.JA.srt`, `my.trip-en.srt`): only a real final language suffix is removed, and only real generated tracks are refused. Pinned in Task 4.
 
-## File Structure
+## File structure
 
 ```
 src/audio_tool/
@@ -46,8 +46,6 @@ tests/
 ```
 
 There are no `__init__.py` files under `tests/`, so test file names must be unique across folders (for example `test_translate_pipeline.py`). `pyproject.toml` gets `pythonpath = ["tests"]` so tests can import `fakes`.
-
----
 
 ### Task 1: Record today's behaviour
 
@@ -101,8 +99,6 @@ Compare the `.srt` files in `music1\out` and `music2\out` byte for byte. Write t
 
 - [ ] **Step 6: Commit** the test and fixture: `Record translation requests before the split`.
 
----
-
 ### Task 2: Rename the package to audio_tool
 
 **Files:**
@@ -133,8 +129,6 @@ assert config.models_dir() == Path.home() / ".cache" / "audio-tool" / "models"
 - [ ] **Step 6: Commit** `Rename the package to audio_tool and the command to audio-tool`.
 
 - [ ] **Step 7: Leave the downloaded models where they are.** The installed `kanagul` command still uses them. Until Task 10, every run that needs the models sets `AUDIO_TOOL_HOME` to `C:/Users/Jack/.cache/kanagul`. Check with `AUDIO_TOOL_HOME=C:/Users/Jack/.cache/kanagul uv run audio-tool setup --verify`. Expected: both models `ok`.
-
----
 
 ### Task 3: Put every module in its folder
 
@@ -174,8 +168,6 @@ def test_translate_loads_no_audio_libraries():
 - [ ] **Step 3: Move the modules, split the constants, and move the shared helpers.** Move tests into matching folders, and the `Fake*` classes from `test_pipeline.py` into `tests/fakes.py`. Keep `test_audit.py` where it is, since it finds the repo root by depth.
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass, including the golden test.
 - [ ] **Step 5: Commit** `Split modules into common, transcribe and translate`.
-
----
 
 ### Task 4: Shared file helpers
 
@@ -255,8 +247,6 @@ Also test: a named file with a `problem` raises `InputError` containing the file
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass.
 - [ ] **Step 5: Commit** `Shared helpers for file names, unwrapping, LRC output and reports`.
 
----
-
 ### Task 5: Read and write translate documents
 
 **Files:**
@@ -316,8 +306,6 @@ def time_label(doc: Document) -> Callable[[float], str]
   - SRT English is wrapped with `wrap_text(text, MAX_CHARS_LATIN, MAX_LINES_DERIVED)`. Lyric marks apply only to SRT songs.
 - [ ] **Step 4: Run** `uv run pytest -q`. Expected: all pass, with the golden test unchanged.
 - [ ] **Step 5: Commit** `Translate: read and write SRT, LRC and TXT documents`.
-
----
 
 ### Task 6: Translate pipeline
 
@@ -393,8 +381,6 @@ assert timing_lines(out) == timing_lines(native)
 - [ ] **Step 5: Run** `uv run pytest -q`. Expected: all pass.
 - [ ] **Step 6: Commit** `Translate pipeline for SRT, LRC and TXT files`.
 
----
-
 ### Task 7: Transcribe pipeline and the new command line
 
 The old pipeline cannot lose its English stages while the old command still offers them, so both change together.
@@ -458,8 +444,6 @@ Also: every row of the flag table is accepted by its tool; files and flags mix i
 - [ ] **Step 5: Run** `uv run pytest -q`. Expected: all pass, including `test_importing_cli_does_not_import_torch`. The `run_song` tests replace `cli.main` with a fake, so they still pass; real evaluation runs are broken until Task 9.
 - [ ] **Step 6: Commit** `audio-tool transcribe and audio-tool translate as separate commands`.
 
----
-
 ### Task 8: Help screens
 
 **Files:**
@@ -501,8 +485,6 @@ Also: `main([])` and `main(["--help"])` return 0 and list transcribe, translate 
 - [ ] **Step 5: Look at it.** Run `uv run audio-tool --help` and both tools' `--help`, and compare with the spec's sketch.
 - [ ] **Step 6: Commit** `Boxed, colour-coded help for audio-tool and each tool`.
 
----
-
 ### Task 9: Evaluation, scripts and GPU tests
 
 **Files:**
@@ -525,8 +507,6 @@ Add `test_run_song_skips_translate_when_transcribe_fails`: one call, and the res
 - [ ] **Step 3: Implement,** then update the GPU tests to run the two commands. In the offline test, both commands must pass with only local connections allowed.
 - [ ] **Step 4: Run** `uv run pytest -q`, then `uv run pytest -m "gpu or ollama or e2e" -v`. Expected: unit tests pass. Compare any accuracy failure with the baseline `evaluate.txt`, since translation scores were already below target; only a new failure is a regression.
 - [ ] **Step 5: Commit** `Evaluation and GPU tests run transcribe, then translate`.
-
----
 
 ### Task 10: Prove nothing changed, then document and install
 

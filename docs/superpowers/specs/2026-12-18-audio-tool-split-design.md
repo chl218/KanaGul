@@ -20,8 +20,8 @@ audio-tool translate <srt/lrc/txt files> [flags]     # English
 audio-tool setup [--verify]
 ```
 
-**Why** (our reading, not corrected by the user): translation can be run or re-run without
-processing the audio again, and later tools have an obvious place to go.
+The reason (our reading, not corrected by the user) is that translation can be run or re-run
+without processing the audio again, and later tools have an obvious place to go.
 
 ## Goals
 
@@ -45,13 +45,13 @@ processing the audio again, and later tools have an obvious place to go.
 - An English track whose caption count or times differ from the SRT it was made from.
 - Silent loss: a flag, file or embedded translation that used to have an effect being ignored
   without a message.
-- Shared code that becomes a back door, where `common` imports a tool.
+- `common` importing a tool, which would tie the two tools together through shared code.
 
 ## Approaches
 
 | Approach | Trade-off | |
 |---|---|---|
-| One package with a folder per tool | One install and one dependency list. Separation is enforced by tests, not by Python. Installing for translation alone still installs PyTorch. | **Picked by the user** |
+| One package with a folder per tool | One install and one dependency list. Separation is enforced by tests, not by Python. Installing for translation alone still installs PyTorch. | Picked by the user |
 | A package per tool directly under `src` | The most literal layout, but no stronger separation, and general names like `common` can clash with other code. | Rejected |
 | A separate project per tool | Translate could install without PyTorch, but there would be several project files and the pinned install would need rebuilding. | Rejected |
 
@@ -124,7 +124,7 @@ $ audio-tool --help
 - Every row gives the flag, the kind of value it takes, a short comment, and its default or choices.
 - `audio-tool` with nothing after it shows the main help (exit 0). A tool with no files is a usage
   error (exit 2) that points to its `--help`.
-- **Colours** (my call): tool names and flags bold cyan, values yellow, defaults dim, "required" red,
+- Colours (my call): tool names and flags bold cyan, values yellow, defaults dim, "required" red,
   box titles bold, borders dim. Only the terminal's own basic colours are used, so it suits light and
   dark themes. Colour never carries meaning alone.
 - Drawn with `rich`, already a dependency. Colour turns off when output is piped or `NO_COLOR` is
@@ -165,12 +165,12 @@ The result has the same format as its input:
 
 - The report is `song.translate-report.txt` for an SRT, and `song.lrc.translate-report.txt` or
   `song.txt.translate-report.txt` for the others, so they never overwrite each other.
-- **SRT:** same caption count and the same start and end times as the input, to the millisecond.
+- SRT: same caption count and the same start and end times as the input, to the millisecond.
   English wraps at 42 characters and up to 3 lines, as today.
-- **LRC:** one English line per lyric line, at its time with any `[offset:]` already applied. Where a
+- LRC: one English line per lyric line, at its time with any `[offset:]` already applied. Where a
   lyric ends before the next begins, an empty timed line marks the break. Other metadata tags are
   not copied. No wrapping.
-- **TXT:** one English line per lyric line, with the blank lines between stanzas kept. No wrapping.
+- TXT: one English line per lyric line, with the blank lines between stanzas kept. No wrapping.
 - A folder means the native `.srt` files directly in it. `.lrc` and `.txt` files must be named or
   matched by a pattern, because a `.txt` in a folder could be anything. Tracks these tools generated
   (`-romaji`, `-pinyin`, `-yale`, `-jyutping`, `-en`), `.en.txt`, `.roman.txt` and reports are left
@@ -192,17 +192,17 @@ has no suffix.
 
 ### Reading an SRT back
 
-An SRT has been through wrapping and timing rules, so reading it needs care to keep goal 3:
+An SRT has been through wrapping and timing rules. These rules keep goal 3 when it is read back:
 
-- **Times are not adjusted again.** Lead, linger and minimum duration were applied by transcribe.
+- Times are not adjusted again. Lead, linger and minimum duration were applied by transcribe.
   There is no `--timeline-start` here, because the file's times already include it.
-- **Stanza gap.** Lead and linger shorten every written gap by 0.55 s. For SRT input the 2.0 s stanza
+- Stanza gap. Lead and linger shorten every written gap by 0.55 s. For SRT input the 2.0 s stanza
   threshold is lowered by `LEAD_S + LINGER_S`, to 1.45 s, so stanzas split where they do today.
   LRC input uses 2.0 s. TXT input starts a stanza at each blank line. The 12-line maximum applies to all.
-- **Line breaks are undone** before translating. Korean and English join with a space. Japanese and
+- Line breaks are undone before translating. Korean and English join with a space. Japanese and
   Chinese join with a space if the caption has another space (it was wrapped at spaces) or if both
   sides of the break are Latin, and otherwise with nothing.
-- **Reading-speed flags** use the on-screen duration from the file, so slightly fewer captions may be
+- Reading-speed flags use the on-screen duration from the file, so slightly fewer captions may be
   flagged than today. TXT has no durations and gets none.
 
 ### Published English
@@ -216,10 +216,10 @@ input is an `.lrc` or `.txt`, or when the SRT's captions equal, in order, the li
 `song.lrc` or `song.txt` beside it. That comparison uses normalized text with Chinese converted to
 Traditional, and the SRT may stop early because transcribe drops LRC lines past the end of the audio.
 
-- **Lyric lines:** today's rules for songs with lyrics. Files with native lines pair by native text.
+- Lyric lines: today's rules for songs with lyrics. Files with native lines pair by native text.
   English-only files pair by line count, and a wrong count is ignored with a warning. Anything
   uncovered is translated by the model.
-- **Anything else:** today's rules for transcribed songs. Draft, match by stanza, and keep the draft
+- Anything else: today's rules for transcribed songs. Draft, match by stanza, and keep the draft
   where nothing matches. Equal line counts alone are never trusted, because a coincidence would
   shift every line.
 
@@ -245,8 +245,8 @@ input file, and the report says so. For TXT it gives line numbers instead of tim
 - Project and installed command: `audio-tool`. Package: `audio_tool`. Report headings, messages and
   temporary folder names follow.
 - Model folder: `~/.cache/audio-tool/models`, overridden by `AUDIO_TOOL_HOME`. `KANAGUL_HOME` is no
-  longer read. The existing 3 GB folder is moved by hand once, with the user's go-ahead, rather than
-  downloaded again or handled by migration code (my call).
+  longer read. The existing 3 GB folder is moved by hand once, with the user's go-ahead. It is
+  not downloaded again, and there is no migration code for it (my call).
 - The old command is removed with `uv tool uninstall kanagul`. The README covers both steps.
 - `uv.lock` and `constraints.txt` are regenerated with the dependency versions unchanged.
 - README is rewritten around the two tools. The 2026-12-16 spec gets a line pointing here, and the
@@ -254,22 +254,22 @@ input file, and the report says so. For TXT it gives line numbers instead of tim
 
 ## Testing
 
-- **Before any code moves:** save today's outputs for the four sample songs (with `--music`, and
+- Before any code moves: save today's outputs for the four sample songs (with `--music`, and
   once with lyrics beside them) and one speech file, outside the repo.
-- **Same transcription:** native and romanized SRTs match the saved ones byte for byte. If today's
+- Same transcription: native and romanized SRTs match the saved ones byte for byte. If today's
   code does not reproduce its own output on a second run, compare text and times and report the
   difference.
-- **Same translation requests:** for the same captions, a fake Ollama client receives the same
+- Same translation requests: for the same captions, a fake Ollama client receives the same
   prompts and stanza groups from the SRT path as from today's pipeline. Real English varies between
   runs, so it is compared through `scripts/evaluate.py` scores, not text.
-- **Boundaries:** one test reads every import and fails on a forbidden one. Another runs `translate`
+- Boundaries: one test reads every import and fails on a forbidden one. Another runs `translate`
   with a fake client in a fresh process and checks that torch, faster-whisper and demucs were not
   loaded.
-- **Round trips:** SRT counts and times unchanged. Unwrapping covers Japanese, Korean, Chinese and
+- Round trips: SRT counts and times unchanged. Unwrapping covers Japanese, Korean, Chinese and
   mixed English. LRC breaks and offsets, and TXT blank lines, are preserved.
-- **Command line:** every row of the flag table, flags in any order, unknown tools, and folder
+- Command line: every row of the flag table, flags in any order, unknown tools, and folder
   filtering.
-- **Help:** every flag the parser accepts appears with its comment and default, piped output has no
+- Help: every flag the parser accepts appears with its comment and default, piped output has no
   colour codes, and nothing breaks on a cp1252 console or at 60 columns.
 - The existing 512 unit tests move with their code. A test may change only for names, or where this
   document changes behaviour.

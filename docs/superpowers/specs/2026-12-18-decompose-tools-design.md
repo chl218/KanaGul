@@ -3,11 +3,11 @@
 Date: 2026-12-18
 Status: approved 2026-12-18
 
-"My call" marks choices made by the author of this document rather than by the user.
+"My call" marks choices the author of this document made without asking the user.
 
 ## Why
 
-The user wants clean audio to **train voice models**. Two new tools supply it:
+The user wants clean audio to train voice models. Two new tools make it:
 
 - `audio-tool decompose-song` splits a song into its vocals and its music.
 - `audio-tool decompose-video` saves a video's audio.
@@ -24,10 +24,10 @@ audio-tool decompose-video "clip.mp4"      # clip.audio.wav
 2. Both work on one file, several files, patterns and whole folders.
 3. `transcribe` and `translate` give the same output as before, byte for byte where they repeat.
 
-**Not in scope:** removing harmonies, backing singers or reverb; cutting clips; splitting the music into
+Not in scope: removing harmonies, backing singers or reverb; cutting clips; splitting the music into
 instruments; speech input for `decompose-song`; training itself.
 
-**Would be a failure:** overwriting a file the user made, leaving a half-written WAV that looks finished,
+These would be failures: overwriting a file the user made, leaving a half-written WAV that looks finished,
 or a later folder run treating these outputs as new songs.
 
 ## Decided by the user
@@ -42,22 +42,22 @@ or a later folder run treating these outputs as new songs.
 | | Trade-off |
 |---|---|
 | A. `htdemucs`, the model `transcribe` uses | Nothing to download. Weaker vocals: 8.5 dB against 9.2 dB for B in one published comparison. |
-| **B. `htdemucs_ft`, vocals specialist only (picked)** | Same design, tuned for vocals, so the same loading code and about the same speed. One 84 MB download. |
+| B. `htdemucs_ft`, vocals specialist only (picked) | Same design, tuned for vocals, so the same loading code and about the same speed. One 84 MB download. |
 | C. Mel-Band RoFormer by Kimberley Jensen | Among the best reported for vocals, MIT licence. Needs new software and about 900 MB. |
 
-**If C is looked at again:** compare it with B by ear on the same songs. Licences found on 2026-12-18: C's
+If C is looked at again: compare it with B by ear on the same songs. Licences found on 2026-12-18: C's
 code and that model are MIT; other RoFormer models vary and some ban commercial use. Demucs' code is MIT,
 but no licence has been found for its trained models, which applies to A and B.
 
 ## decompose-song
 
-- **Input:** audio or video files, patterns or folders. In a folder it takes audio files only; a music
+- Input: audio or video files, patterns or folders. In a folder it takes audio files only; a music
   video must be named directly (my call).
-- **Output:** `song.vocals.wav` and `song.music.wav`, 44.1 kHz stereo, 16-bit. 44.1 kHz is what the model
+- Output: `song.vocals.wav` and `song.music.wav`, 44.1 kHz stereo, 16-bit. 44.1 kHz is what the model
   works at; 16-bit is the most widely accepted (my call).
-- **Music is the song minus the vocals** (my call), so the two files add back up to the original, apart from
+- Music is the song minus the vocals (my call), so the two files add back up to the original, apart from
   rounding. One pass of the model gives both.
-- **No clipping:** if either file would exceed full volume, both are turned down by the same amount and the
+- No clipping: if either file would exceed full volume, both are turned down by the same amount and the
   summary says so (my call).
 - "Vocals" means every voice in the song, with its reverb. The README and help say so.
 - Needs the GPU and the new model. `audio-tool setup` downloads it with a pinned SHA-256, as for the others.
@@ -66,9 +66,9 @@ but no licence has been found for its trained models, which applies to A and B.
 
 ## decompose-video
 
-- **Input:** video files (`.mp4 .mov .mkv .webm .avi .mxf`), patterns or folders, where other files are left
+- Input: video files (`.mp4 .mov .mkv .webm .avi .mxf`), patterns or folders, where other files are left
   out. Naming an audio file directly is an error that says it is already audio (my call).
-- **Output:** `clip.audio.wav`, 16-bit, with the sample rate and channels of the video's audio. The name has
+- Output: `clip.audio.wav`, 16-bit, with the sample rate and channels of the video's audio. The name has
   `.audio` in it so it can never replace a `clip.wav` the user already has (my call).
 - It reads the first audio track only, as `transcribe` does. A video with no audio fails with a message and
   the rest of the batch continues.
