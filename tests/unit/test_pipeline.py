@@ -85,6 +85,7 @@ class FakeOllama:
         self.audio = audio
         self.translate_calls: list[str] = []
         self.check_calls: list[str] = []
+        self.match_calls: list[str] = []
         self.unloaded: list[str] = []
         self.attempts = 0
         self.items = 0
@@ -108,6 +109,11 @@ class FakeOllama:
         ids = [int(m) for m in re.findall(r"^\[(\d+)\]", user, re.M)]
         if '"summary"' in system:  # the whole-song meaning pass of music mode
             return json.dumps({"summary": "A song.", "perspective": "I to you", "notes": []})
+        if '"matches"' in system:  # published translation matching: caption n -> the window's n-th line, if any
+            self.match_calls.append(user)
+            window = [int(k) for k in re.findall(r"^L(\d+):", user, re.M)]
+            ns = [int(m) for m in re.findall(r"^(\d+): ", user, re.M)]
+            return json.dumps({"matches": [{"n": n, "lines": window[n - 1 : n]} for n in ns]})
         if '"translations"' in system:
             self.events.append("translate")
             if self.audio is not None:
@@ -232,6 +238,7 @@ def test_lrc_with_published_translation_uses_it_verbatim(tmp_path):
     assert res.sources[TrackKind.EN] == "published"
     assert texts(tmp_path / "song.ja-en.srt") == ["Hello there", "The world"]
     assert rig.ollama.translate_calls == []
+    assert rig.ollama.match_calls == []
     assert rig.transcriber.detect_calls == 0
 
 
@@ -288,16 +295,50 @@ def test_bilingual_txt_pairs_are_published_and_en_txt_wins(tmp_path):
     assert "song.en.txt used instead" in (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
 
 
-def test_published_without_lyrics_is_ignored_with_warning(tmp_path):
+def test_published_roman_without_lyrics_is_ignored_with_warning(tmp_path):
     m = media(tmp_path)
-    (tmp_path / "song.en.txt").write_text("Hello\nWorld\nBye\n", encoding="utf-8")
+    (tmp_path / "song.roman.txt").write_text("kon\nsekai\nsayo\n", encoding="utf-8")
     rig = Rig()
     [res] = rig.run([m])
-    assert res.sources[TrackKind.EN] == "generated"
-    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", "T3"]
+    assert res.sources[TrackKind.ROMAN] == "generated"
+    assert texts(tmp_path / "song.ja-romaji.srt")[0].startswith("konnichi")
     report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
-    assert "published file ignored: no lyrics to pair with" in report
+    assert "published file ignored: no lyrics to pair with (song.roman.txt)" in report
     assert any("no lyrics to pair with" in w for w in rig.ui.warnings)
+
+
+def test_transcribed_song_takes_english_from_published_translation(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.en.txt").write_text("Hello\nWorld\nGoodbye\n", encoding="utf-8")
+    rig = Rig()
+    [res] = rig.run([m])
+    assert res.status == "ok"
+    assert res.sources[TrackKind.NATIVE] == "transcribed"
+    assert res.sources[TrackKind.ROMAN] == "generated"
+    assert res.sources[TrackKind.EN] == "published (3/3 captions from song.en.txt)"
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "World", "Goodbye"]
+    assert texts(tmp_path / "song.ja-romaji.srt")[0].startswith("konnichi")
+    assert timing_lines(tmp_path / "song.ja-en.srt") == timing_lines(tmp_path / "song.ja.srt")
+    assert rig.ollama.translate_calls and len(rig.ollama.match_calls) == 1  # drafts first, then matching
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert "published file ignored" not in report
+    assert "en=published (3/3 captions from song.en.txt)" in report
+    assert "translate=qwen3.5:9b" in report  # the drafts and the matching used it
+
+
+def test_transcribed_song_unmatched_caption_gets_draft_flag_and_check(tmp_path):
+    m = media(tmp_path)
+    rig = Rig()
+    en = tmp_path / "mine.en.txt"
+    en.write_text("Hello\nWorld\n", encoding="utf-8")
+    [res] = rig.run([m], translation=en, check=True)
+    assert res.sources[TrackKind.EN] == "published (2/3 captions from mine.en.txt)"
+    assert texts(tmp_path / "song.ja-en.srt") == ["Hello", "World", "T3"]
+    report = (tmp_path / "song.kanagul-report.txt").read_text(encoding="utf-8")
+    assert report.count("not from the published translation") == 1
+    assert "detail: T3" in report
+    [checked] = rig.ollama.check_calls
+    assert "さようなら" in checked and "こんにちは" not in checked
 
 
 def test_language_comes_from_lyrics_not_audio(tmp_path):

@@ -366,6 +366,7 @@ def test_help_lists_options(capsys):
     out = capsys.readouterr().out
     for opt in ("--music", "--lyrics", "--check-llm", "--cantonese-style", "--ollama-url", "--quiet", "setup"):
         assert opt in out
+    assert "published English translation for a single input (works with or without lyrics)" in " ".join(out.split())
 
 
 def test_energy_factory_returns_a_callable_over_time_spans(monkeypatch):

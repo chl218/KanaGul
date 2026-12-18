@@ -76,6 +76,12 @@ Notes:
   and the report says "N of M lines matched". Precedence: `song.en.txt` / `song.roman.txt` (or
   `--translation` / `--roman`), then the sibling `song.txt`, then lines embedded in the `.lrc`.
   A `.txt` in neither shape is ignored when an `.lrc` exists.
+- Without lyrics, `song.en.txt` (or `--translation`) still fills the English track: kanagul
+  transcribes and romanizes from the audio, drafts its own translation, then matches the file's
+  lines to the captions stanza by stanza. Captions the file doesn't cover keep the draft and are
+  listed in the report as "not from the published translation"; the report's sources line says
+  how many captions came from the file. Native lines in the file (a bilingual copy) only help the
+  matching. A `song.roman.txt` is ignored without lyrics.
 - Write repeats (choruses) out in full in plain lyrics; kanagul does not expand "x2" markers.
 - Files from Notepad (UTF-8 with BOM, CRLF) are fine. A file that is not UTF-8 (Shift-JIS, Big5)
   fails only that input, with a message naming the file; save it as UTF-8 and re-run.

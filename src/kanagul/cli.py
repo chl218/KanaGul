@@ -71,7 +71,7 @@ def _run_parser() -> argparse.ArgumentParser:
     p.add_argument("inputs", nargs="*", help="media files, glob patterns and/or folders")
     p.add_argument("--music", action="store_true", help="song mode: vocal separation, no VAD, sung-line captions")
     p.add_argument("--lyrics", metavar="FILE", help="lyrics (.txt or .lrc) for a single input; implies --music")
-    p.add_argument("--translation", metavar="FILE", help="published English translation for a single input")
+    p.add_argument("--translation", metavar="FILE", help="published English translation for a single input (works with or without lyrics)")
     p.add_argument("--roman", metavar="FILE", help="published romanization for a single input")
     p.add_argument("--realign", action="store_true", help="re-time .lrc lyrics against the audio instead of using its times")
     p.add_argument("--check", action="store_true", help="flag translation mismatches with a second model")

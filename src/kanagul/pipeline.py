@@ -33,6 +33,7 @@ from kanagul.config import (
 from kanagul.check import check_translations
 from kanagul.guard import apply_guard, lrc_silence_flags
 from kanagul.lrc import LrcLine, parse_lrc
+from kanagul.match_translation import match_published, read_published
 from kanagul.pairing import pair_by_native as _pair_by_native
 from kanagul.models import LANGS, Caption, Flag, FlagReason, Lang, TrackKind, track_suffixes
 from kanagul.ollama_client import ChatClient, OllamaUnavailable
@@ -243,12 +244,15 @@ def _place(lines: list[AlignedLine], duration: float) -> list[tuple[float, float
 @dataclass
 class _Published:
     """Published lines for one track. `exact` lines come from a file and must match the
-    lyric count; embedded ones are already one entry (or None) per caption."""
+    lyric count; embedded ones are already one entry (or None) per caption. On a
+    transcribed song the English lines are matched to the captions instead, and
+    `natives` holds the file's native lines by English line index."""
 
     lines: list[str | None]
     source: str
     name: str
     exact: bool
+    natives: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -451,9 +455,13 @@ def _stage_prepare(job: FileJob, rt: _Runtime) -> None:
     job.lang = opts.lang
     if job.lang is None and job.lyrics is not None:
         job.lang = detect_text_language("\n".join(job.lyrics))
-    for path in (en_path, roman_path):
-        if path is not None and job.lyrics is None:
-            _warn(job, rt, f"published file ignored: no lyrics to pair with ({path.name})")
+    if job.lyrics is None:
+        # A transcribed song: the English file is matched to the captions; a romanization has nothing to pair with.
+        if en_path is not None and not opts.no_translate:
+            english, natives = read_published(en_path)
+            job.pub_en = _Published(list(english), "published", en_path.name, exact=False, natives=natives)
+        if roman_path is not None:
+            _warn(job, rt, f"published file ignored: no lyrics to pair with ({roman_path.name})")
     if job.lyrics is not None and job.lang != "en":
         # A file given by the user or found beside the media wins over embedded lines.
         if en_path is not None and not opts.no_translate:
@@ -593,9 +601,35 @@ def _stage_roman(job: FileJob, rt: _Runtime) -> None:
     write_srt(job.srt_path(TrackKind.ROMAN, rt.opts), apply_timing_rules(job.roman), rt.opts.timeline_start_s)
 
 
+def _english_matched(job: FileJob, rt: _Runtime) -> list[str]:
+    """English for a transcribed song with a published translation: LLM drafts for every
+    caption, then the file's lines matched to the captions; unmatched captions keep the draft."""
+    assert job.lang is not None and job.pub_en is not None
+    media = job.media
+    plain_caps = [Caption(c.start, c.end, t) for c, t in zip(job.native, job.plain)]
+    drafts = translate_captions(
+        rt.chat, rt.opts.llm, plain_caps, job.lang, job.mode,
+        lambda done, total: rt.ui.progress(media, done, total),
+    )  # fmt: skip
+    job.flags += drafts.flags
+    outcome = match_published(
+        rt.chat, rt.opts.llm, plain_caps, job.plain, drafts.texts, [t or "" for t in job.pub_en.lines],
+        job.lang, job.mode, file_natives=job.pub_en.natives,
+        on_batch=lambda done, total: rt.ui.progress(media, done, total),
+    )  # fmt: skip
+    job.flags += outcome.flags
+    job.en_published = outcome.from_file
+    used = sum(outcome.from_file)
+    job.sources[TrackKind.EN] = f"published ({used}/{len(job.native)} captions from {job.pub_en.name})"
+    return outcome.texts
+
+
 def _stage_english(job: FileJob, rt: _Runtime) -> None:
     assert job.lang is not None
     if job.lang == "en" or rt.opts.no_translate:
+        return
+    if job.lyrics is None and job.pub_en is not None:
+        _finish_english(job, rt, _english_matched(job, rt))
         return
     pub = _published_for(job, rt, job.pub_en, TrackKind.EN) or [None] * len(job.native)
     job.en_published = [bool(p) for p in pub]
@@ -610,6 +644,10 @@ def _stage_english(job: FileJob, rt: _Runtime) -> None:
         job.flags += outcome.flags
         texts = [p or generated for p, generated in zip(pub, outcome.texts)]
     job.sources[TrackKind.EN] = job.pub_en.source if job.pub_en and any(job.en_published) else "generated"
+    _finish_english(job, rt, texts)
+
+
+def _finish_english(job: FileJob, rt: _Runtime, texts: list[str]) -> None:
     job.en_plain = texts
     job.en = _derived(job, texts)
     job.flags += reading_speed_flags(job.native, job.en)
@@ -635,7 +673,7 @@ def _write_report(job: FileJob, opts: RunOptions) -> None:
     models = {"whisper": opts.whisper_model}
     if job.music:
         models["demucs"] = "htdemucs"
-    if job.en and not all(job.en_published):
+    if job.en and (job.lyrics is None or not all(job.en_published)):  # transcribed songs always get drafts
         models["translate"] = opts.llm
     if job.checked:
         models["check"] = opts.check_llm
