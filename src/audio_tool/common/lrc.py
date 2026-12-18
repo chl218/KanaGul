@@ -1,5 +1,6 @@
-"""Parser for .lrc lyric files."""
+"""Reading and writing .lrc lyric files."""
 
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -51,6 +52,21 @@ def _group_to_line(start: float, texts: list[str], warnings: list[str]) -> LrcLi
     if len(others) == 2:
         return LrcLine(start, start, lyric, roman=others[0], translation=others[1])
     return LrcLine(start, start, lyric)
+
+
+def _stamp(seconds: float) -> str:
+    hundredths = math.floor(seconds * 100 + 0.5)
+    return f"[{hundredths // 6000:02d}:{hundredths // 100 % 60:02d}.{hundredths % 100:02d}]"
+
+
+def render_lrc(lines: list[LrcLine]) -> str:
+    """LRC text with one line per lyric. Where a line ends before the next begins, an empty timed line marks the break."""
+    out = []
+    for i, line in enumerate(lines):
+        out.append(f"{_stamp(line.start)}{line.text}")
+        if i + 1 < len(lines) and _stamp(line.end) < _stamp(lines[i + 1].start):
+            out.append(_stamp(line.end))
+    return "\n".join(out) + "\n"
 
 
 def parse_lrc(text: str, audio_duration: float | None) -> LrcResult:

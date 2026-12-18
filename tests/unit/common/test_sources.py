@@ -4,6 +4,7 @@ import pytest
 from audio_tool.common.models import FlagReason, TrackKind
 from audio_tool.common.sources import (
     InputError,
+    InputRules,
     TextFileError,
     expand_inputs,
     find_sidecars,
@@ -11,6 +12,7 @@ from audio_tool.common.sources import (
     read_lines,
     split_bilingual_txt,
     split_trilingual_txt,
+    text_blocks,
 )
 
 
@@ -207,3 +209,30 @@ def test_roman_line_heuristic_picks_line_2_or_3(tmp_path):
     # neither Latin line is roughly one syllable per character
     long = "你好\nthis is a very long first line indeed\nanother quite long second line here\n"
     assert split_trilingual_txt(write(tmp_path, long)) is None
+
+
+_LYRICS = InputRules(
+    what="lyrics",
+    problem=lambda p: None if p.suffix == ".txt" else "only .txt files",
+    in_pattern=lambda p: p.suffix == ".txt",
+    in_folder=lambda p: p.name.startswith("in"),
+)
+
+
+def test_input_rules_for_named_files_patterns_and_folders(tmp_path):
+    for n in ["in.txt", "b.txt", "c.mp3"]:
+        (tmp_path / n).write_bytes(b"")
+    assert expand_inputs([str(tmp_path)], _LYRICS) == [tmp_path / "in.txt"]
+    assert expand_inputs([str(tmp_path / "*")], _LYRICS) == [tmp_path / "b.txt", tmp_path / "in.txt"]
+    with pytest.raises(InputError, match="c.mp3: only .txt files"):
+        expand_inputs([str(tmp_path / "c.mp3")], _LYRICS)
+    with pytest.raises(InputError, match="no lyrics match"):
+        expand_inputs([str(tmp_path / "*.mp3")], _LYRICS)
+
+
+def test_text_blocks_split_at_blank_lines(tmp_path):
+    p = tmp_path / "l.txt"
+    p.write_text("\n a\nb \n\n \n\nc\n", "utf-8")
+    assert text_blocks(p) == [["a", "b"], ["c"]]
+    p.write_text("\n", "utf-8")
+    assert text_blocks(p) == []

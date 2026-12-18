@@ -662,10 +662,12 @@ def _write_report(job: FileJob, opts: RunOptions) -> None:
     if job.en:
         by_track[TrackKind.EN] = job.en
     path = job.out_dir / f"{job.media.stem}.kanagul-report.txt"
+    offset = format_timestamp(opts.timeline_start_s)[:8] if opts.timeline_start_s else None
+    note = f"Times below are relative to the audio; the SRTs are offset by {offset} for the Resolve timeline."
     write_report(
-        path, media_name=job.media.name, lang=job.lang, sources=job.sources, models=models,
+        path, tool="transcribe", media_name=job.media.name, lang=job.lang, sources=job.sources, models=models,
         flags=job.flags, captions_by_track=by_track, warnings=job.warnings,
-        srt_offset=format_timestamp(opts.timeline_start_s)[:8] if opts.timeline_start_s else None,
+        time_note=note if offset else None,
     )  # fmt: skip
 
 

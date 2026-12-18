@@ -8,6 +8,7 @@ def test_report_format(tmp_path):
     caps = {TrackKind.NATIVE: [Caption(83.45, 85.0, "東京")], TrackKind.EN: [Caption(83.45, 85.0, "[translation failed]")]}
     write_report(
         tmp_path / "r.txt",
+        tool="translate",
         media_name="song.mp3",
         lang="ja",
         sources=SOURCES,
@@ -19,7 +20,7 @@ def test_report_format(tmp_path):
     raw = (tmp_path / "r.txt").read_bytes()
     assert not raw.startswith(b"\xef\xbb\xbf") and b"\r" not in raw
     assert raw.decode("utf-8") == (
-        "audio-tool report: song.mp3\n"
+        "audio-tool translate report: song.mp3\n"
         "Language: ja\n"
         "Sources: native=lrc, roman=generated, en=generated\n"
         "Models: translate=qwen3.5:9b\n"
@@ -33,6 +34,7 @@ def test_report_format(tmp_path):
 def test_report_no_flags_says_so(tmp_path):
     write_report(
         tmp_path / "r.txt",
+        tool="translate",
         media_name="s.mp3",
         lang="ko",
         sources={TrackKind.EN: "generated", TrackKind.NATIVE: "whisper"},
@@ -57,6 +59,7 @@ def test_report_sorted_by_time_and_includes_detail(tmp_path):
     ]
     write_report(
         tmp_path / "r.txt",
+        tool="translate",
         media_name="s.mp3",
         lang="ja",
         sources=SOURCES,
@@ -66,7 +69,7 @@ def test_report_sorted_by_time_and_includes_detail(tmp_path):
         captions_by_track=caps,
     )
     assert (tmp_path / "r.txt").read_text("utf-8") == (
-        "audio-tool report: s.mp3\n"
+        "audio-tool translate report: s.mp3\n"
         "Language: ja\n"
         "Sources: native=lrc, roman=generated, en=generated\n"
         "Models: translate=a, check=b\n"
@@ -80,3 +83,22 @@ def test_report_sorted_by_time_and_includes_detail(tmp_path):
         "    native: 二\n"
         "    en: Bye\n"
     )
+
+
+def test_report_labels_times_and_notes_them(tmp_path):
+    write_report(
+        tmp_path / "r.txt",
+        tool="translate",
+        media_name="s.txt",
+        lang="ja",
+        sources={},
+        models={},
+        warnings=[],
+        flags=[Flag(3.0, TrackKind.EN, FlagReason.TRANSLATION_RETRIED, "三")],
+        captions_by_track={},
+        time_label=lambda t: f"line {t:.0f}",
+        time_note="Line numbers count lyric lines.",
+    )
+    lines = (tmp_path / "r.txt").read_text("utf-8").split("\n")
+    assert lines[:2] == ["audio-tool translate report: s.txt", "Line numbers count lyric lines."]
+    assert "line 3  [en]  translation retried" in lines

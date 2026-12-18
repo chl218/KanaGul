@@ -6,6 +6,7 @@ import glob
 import os
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,22 +36,38 @@ class Sidecars:
     roman: Path | None
 
 
-def _is_media(p: Path) -> bool:
+def is_media(p: Path) -> bool:
     return p.is_file() and p.suffix.lower() in MEDIA_EXTS
 
 
-def expand_inputs(args: list[str]) -> list[Path]:
+@dataclass(frozen=True)
+class InputRules:
+    """Which files a tool takes, depending on how the user gave them."""
+
+    what: str  # for messages, e.g. "media files"
+    problem: Callable[[Path], str | None]  # a file named directly: why it is refused, or None
+    in_pattern: Callable[[Path], bool]
+    in_folder: Callable[[Path], bool]
+
+
+MEDIA_INPUTS = InputRules("media files", lambda p: None, is_media, is_media)
+
+
+def expand_inputs(args: list[str], rules: InputRules = MEDIA_INPUTS) -> list[Path]:
     found: dict[str, Path] = {}
     for arg in args:
         p = Path(arg)
         if p.is_dir():
-            matches = [c for c in p.iterdir() if _is_media(c)]
+            matches = [c for c in p.iterdir() if c.is_file() and rules.in_folder(c)]
         elif p.exists():
+            problem = rules.problem(p)
+            if problem:
+                raise InputError(f"{p.name}: {problem}")
             matches = [p]
         elif _GLOB_CHARS & set(arg):
-            matches = [Path(m) for m in glob.glob(arg) if _is_media(Path(m))]
+            matches = [c for c in map(Path, glob.glob(arg)) if c.is_file() and rules.in_pattern(c)]
             if not matches:
-                raise InputError(f"no media files match: {arg}")
+                raise InputError(f"no {rules.what} match: {arg}")
         else:
             raise InputError(f"not found: {arg}")
         for m in matches:
@@ -87,14 +104,8 @@ def read_lines(path: Path) -> list[str]:
     return [line for line in lines if line]
 
 
-@dataclass
-class BilingualText:
-    lyrics: list[str]
-    translation: list[str]
-
-
-def split_bilingual_txt(path: Path) -> BilingualText | None:
-    """Split an interleaved (native line, English line) text file, or None if it isn't one."""
+def text_blocks(path: Path) -> list[list[str]]:
+    """The file's non-empty lines, stripped, grouped by the blank lines between them."""
     blocks: list[list[str]] = [[]]
     for raw in _read_text(path).splitlines():
         line = raw.strip()
@@ -104,6 +115,18 @@ def split_bilingual_txt(path: Path) -> BilingualText | None:
             blocks.append([])
     if not blocks[-1]:
         blocks.pop()
+    return blocks
+
+
+@dataclass
+class BilingualText:
+    lyrics: list[str]
+    translation: list[str]
+
+
+def split_bilingual_txt(path: Path) -> BilingualText | None:
+    """Split an interleaved (native line, English line) text file, or None if it isn't one."""
+    blocks = text_blocks(path)
     if not blocks or any(len(b) % 2 for b in blocks):
         return None
     lyrics: list[str] = []
@@ -166,15 +189,7 @@ def split_trilingual_txt(path: Path) -> TrilingualText | None:
     """
     if split_bilingual_txt(path) is not None:
         return None
-    blocks: list[list[str]] = [[]]
-    for raw in _read_text(path).splitlines():
-        line = raw.strip()
-        if line:
-            blocks[-1].append(line)
-        elif blocks[-1]:
-            blocks.append([])
-    if not blocks[-1]:
-        blocks.pop()
+    blocks = text_blocks(path)
     if not blocks or any(len(b) % 3 for b in blocks):
         return None
     native: list[str] = []

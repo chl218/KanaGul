@@ -1,4 +1,4 @@
-from audio_tool.common.lrc import parse_lrc
+from audio_tool.common.lrc import LrcLine, parse_lrc, render_lrc
 from audio_tool.common.models import FlagReason
 
 
@@ -107,3 +107,14 @@ def test_short_caption_is_extended_to_min_without_overlap():
 def test_short_caption_extended_up_to_one_second():
     r = parse_lrc("[00:10.00]一\n[00:10.30]\n[00:10.90]\n[00:30.00]二\n", 60.0)
     assert r.lines[0].end == 11.0
+
+
+def test_render_lrc_marks_breaks():
+    lines = [LrcLine(1.0, 3.0, "One"), LrcLine(5.0, 6.0, "Two"), LrcLine(6.0, 8.0, "Three")]
+    assert render_lrc(lines) == "[00:01.00]One\n[00:03.00]\n[00:05.00]Two\n[00:06.00]Three\n"
+
+
+def test_render_lrc_rounds_to_hundredths_and_passes_an_hour():
+    assert render_lrc([LrcLine(59.999, 61.0, "a"), LrcLine(61.0, 62.0, "b"), LrcLine(3661.5, 3662.0, "c")]) == (
+        "[01:00.00]a\n[01:01.00]b\n[01:02.00]\n[61:01.50]c\n"
+    )

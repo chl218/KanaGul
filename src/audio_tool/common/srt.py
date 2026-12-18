@@ -77,7 +77,8 @@ def _srt_seconds(text: str) -> float:
 
 
 def parse_srt(text: str) -> list[Caption]:
-    """Parse SRT text (CRLF or LF, optional BOM) back into captions; multi-line text is joined with \\n."""
+    """Parse SRT text (CRLF or LF, optional BOM) back into captions. Position data after the
+    end time, which some programs add, is ignored; multi-line text is joined with \\n."""
     blocks = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n\n")
     out: list[Caption] = []
     for block in blocks:
@@ -89,5 +90,5 @@ def parse_srt(text: str) -> list[Caption]:
         if not lines or "-->" not in lines[0]:
             raise ValueError(f"SRT block without a timing line: {block[:40]!r}")
         start, end = lines[0].split("-->")
-        out.append(Caption(_srt_seconds(start), _srt_seconds(end), "\n".join(lines[1:])))
+        out.append(Caption(_srt_seconds(start), _srt_seconds(end.split()[0] if end.split() else end), "\n".join(lines[1:])))
     return out

@@ -60,3 +60,13 @@ def test_apply_lyric_marks():
     assert [c.text for c in apply_lyric_marks(caps, "notes")] == ["\u266a One \u266a", "\u266a Two\nlines \u266a"]
     assert [c.text for c in apply_lyric_marks(caps, "italic")] == ["<i>One</i>", "<i>Two\nlines</i>"]
     assert [(c.start, c.end) for c in apply_lyric_marks(caps, "notes")] == [(0, 1), (1, 2)]
+
+
+def test_parse_srt_accepts_other_programs_files():
+    text = "\ufeff1\n00:00:01,000 --> 00:00:02,500  X1:10 X2:20 Y1:5 Y2:9\nこんにちは\n"
+    assert parse_srt(text) == [Caption(1.0, 2.5, "こんにちは")]
+
+
+def test_parse_srt_keeps_empty_captions():
+    caps = [Caption(1.0, 2.0, "a"), Caption(3.0, 4.0, ""), Caption(5.0, 6.0, "b")]
+    assert parse_srt(render_srt(caps)) == caps

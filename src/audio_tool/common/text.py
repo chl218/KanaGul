@@ -38,6 +38,25 @@ def wrap_text(text: str, max_chars: int, max_lines: int) -> str:
     return "\n".join(lines)
 
 
+def unwrap_text(text: str, lang: Lang) -> str:
+    """Undo `wrap_text`: the caption on one line.
+
+    English and Korean are always wrapped at spaces. Japanese and Chinese are wrapped at
+    spaces only if the caption has any, else at a character count, so a break becomes a
+    space if another space is left or both sides of the break are Latin.
+    """
+    lines = [line.strip() for line in text.split("\n")]
+    lines = [line for line in lines if line]
+    if lang in ("en", "ko") or any(" " in line for line in lines):
+        return " ".join(lines)
+    out = ""
+    for line in lines:
+        if out and is_latin_char(out[-1]) and is_latin_char(line[0]):
+            out += " "
+        out += line
+    return out
+
+
 def is_latin_char(ch: str) -> bool:
     """A Latin letter or an ASCII digit."""
     if ch.isascii():

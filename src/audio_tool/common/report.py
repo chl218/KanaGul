@@ -1,5 +1,6 @@
 """The per-song report: every caption audio-tool is unsure of, for a reader of English only."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 from audio_tool.common.models import Caption, Flag, FlagReason, Lang, TrackKind
@@ -27,6 +28,7 @@ def _text_at(captions: list[Caption] | None, start: float) -> str | None:
 def write_report(
     path: Path,
     *,
+    tool: str,
     media_name: str,
     lang: Lang,
     sources: dict[TrackKind, str],
@@ -34,18 +36,19 @@ def write_report(
     flags: list[Flag],
     captions_by_track: dict[TrackKind, list[Caption]],
     warnings: list[str],
-    srt_offset: str | None = None,
+    time_label: Callable[[float], str] = format_timestamp,
+    time_note: str | None = None,
 ) -> None:
     lines = [
-        f"audio-tool report: {media_name}",
+        f"audio-tool {tool} report: {media_name}",
         f"Language: {lang}",
         "Sources: " + ", ".join(f"{k.value}={sources[k]}" for k in TrackKind if k in sources),
         "Models: " + ", ".join(f"{k}={v}" for k, v in models.items()),
         f"Flags: {len(flags)}",
         "",
     ]
-    if srt_offset:
-        lines.insert(1, f"Times below are relative to the audio; the SRTs are offset by {srt_offset} for the Resolve timeline.")
+    if time_note:
+        lines.insert(1, time_note)
     if warnings:
         lines.append("Warnings:")
         lines += [f"  - {_flat(w)}" for w in warnings]
@@ -55,7 +58,7 @@ def write_report(
     for n, flag in enumerate(sorted(flags, key=lambda f: f.time)):
         if n:
             lines.append("")
-        lines.append(f"{format_timestamp(flag.time)}  [{flag.track.value}]  {flag.reason.value}")
+        lines.append(f"{time_label(flag.time)}  [{flag.track.value}]  {flag.reason.value}")
         if flag.detail:
             lines.append(f"    detail: {_flat(flag.detail)}")
         native = _text_at(captions_by_track.get(TrackKind.NATIVE), flag.time)
