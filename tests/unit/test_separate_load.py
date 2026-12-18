@@ -151,3 +151,67 @@ def test_real_vocal_energy_is_callable_and_an_onset_source(tmp_path):
     e = VocalEnergy(_wav(tmp_path / "v.wav", _bursts((0.5, 0.9), total=1.5)))
     assert e(0.4, 1.0) == e.db(0.4, 1.0)  # apply_guard and the split call the object itself
     assert isinstance(e, OnsetSource)
+
+
+def _tiny_separator():
+    """A VocalSeparator on the CPU around a small randomly initialised HTDemucs (no checkpoint)."""
+    import warnings
+
+    from demucs.htdemucs import HTDemucs
+
+    from kanagul.separate import _BLOCK_S, VocalSeparator
+
+    torch.manual_seed(0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        model = HTDemucs(sources=["drums", "bass", "other", "vocals"], channels=8, depth=2, t_layers=1, segment=1).eval()
+    sep = VocalSeparator.__new__(VocalSeparator)
+    sep._torch, sep._device, sep._block_s, sep._model = torch, "cpu", _BLOCK_S, model
+    return sep
+
+
+def test_two_separations_of_the_same_input_are_identical(tmp_path):
+    import random
+
+    import soundfile as sf
+
+    rng = np.random.default_rng(0)
+    src = _wav(tmp_path / "mix.wav", rng.uniform(-0.3, 0.3, RATE), rng.uniform(-0.3, 0.3, RATE))
+    sep = _tiny_separator()
+    outs = []
+    for n, seed in enumerate((1, 2)):
+        random.seed(seed)  # Demucs draws its time shift from the global RNG
+        with warnings_off():
+            outs.append(sf.read(str(sep.separate(src, tmp_path / f"out{n}")))[0])
+    assert np.array_equal(outs[0], outs[1])
+
+
+def warnings_off():
+    return _Quiet()
+
+
+class _Quiet:
+    """Silences the tiny model's initialisation and std() warnings."""
+
+    def __enter__(self):
+        import warnings
+
+        self._ctx = warnings.catch_warnings()
+        self._ctx.__enter__()
+        warnings.simplefilter("ignore")
+        return self
+
+    def __exit__(self, *exc):
+        return self._ctx.__exit__(*exc)
+
+
+def test_separation_leaves_the_global_rng_alone(tmp_path):
+    import random
+
+    src = _wav(tmp_path / "mix.wav", _sine(1.0, 0.3))
+    sep = _tiny_separator()
+    random.seed(7)
+    expected = random.Random(7).random()
+    with warnings_off():
+        sep.separate(src, tmp_path / "out")
+    assert random.random() == expected

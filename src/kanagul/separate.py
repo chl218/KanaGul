@@ -9,11 +9,13 @@ torch.load(weights_only=True). demucs.pretrained (which downloads) is never used
 
 import gc
 import math
+import random
 import sys
 from pathlib import Path
 from typing import Any
 
 from kanagul import gpu, model_store
+from kanagul.config import DEMUCS_SEED
 
 HTDEMUCS = "htdemucs"
 _CHECKPOINT = next(iter(model_store.MANIFESTS[HTDEMUCS].files))
@@ -122,11 +124,8 @@ class VocalSeparator:
 
     def separate(self, wav44: Path, out_dir: Path) -> Path:
         """Write `out_dir/vocals.wav` (44.1 kHz stereo float) for a 44.1 kHz WAV."""
-        import numpy as np
         import soundfile as sf
-        from demucs.apply import apply_model
 
-        torch = self._torch
         model = self._loaded()
         rate = model.samplerate
         stem = model.sources.index(_VOCALS)
@@ -138,24 +137,41 @@ class VocalSeparator:
             if src.channels not in (1, 2):
                 raise ValueError(f"{wav44.name}: expected mono or stereo, got {src.channels} channels")
             mean, std = _mix_stats(src, _READ_S * rate)
-            with sf.SoundFile(str(dst), "w", samplerate=rate, channels=2, subtype="FLOAT") as out:
-                for read_start, read_end, keep_start, keep_end in blocks(
-                    src.frames, self._block_s * rate, _CONTEXT_S * rate
-                ):
-                    src.seek(read_start)
-                    pcm = src.read(read_end - read_start, dtype="float32", always_2d=True)
-                    if pcm.shape[1] == 1:
-                        pcm = np.repeat(pcm, 2, axis=1)
-                    mix = (torch.from_numpy(np.ascontiguousarray(pcm.T)) - mean) / std
-                    with torch.inference_mode():
-                        # mix stays on the CPU; apply_model moves one ~8 s chunk at a time
-                        # to the device, so VRAM use does not grow with the input length.
-                        sources = apply_model(model, mix[None], device=self._device, split=True, progress=False)
-                    vocals = sources[0, stem] * std + mean
-                    del sources
-                    keep = vocals[:, keep_start - read_start : keep_end - read_start]
-                    out.write(np.ascontiguousarray(keep.T.numpy()))
+            # Demucs draws its random time shift from Python's global RNG. Seeding it makes a
+            # re-run give the same vocals (and so the same captions); the caller's RNG state is
+            # put back afterwards.
+            rng_state = random.getstate()
+            random.seed(DEMUCS_SEED)
+            try:
+                self._write_vocals(src, dst, model, stem, mean, std)
+            finally:
+                random.setstate(rng_state)
         return dst
+
+    def _write_vocals(self, src: Any, dst: Path, model: Any, stem: int, mean: float, std: float) -> None:
+        import numpy as np
+        import soundfile as sf
+        from demucs.apply import apply_model
+
+        torch = self._torch
+        rate = model.samplerate
+        with sf.SoundFile(str(dst), "w", samplerate=rate, channels=2, subtype="FLOAT") as out:
+            for read_start, read_end, keep_start, keep_end in blocks(
+                src.frames, self._block_s * rate, _CONTEXT_S * rate
+            ):
+                src.seek(read_start)
+                pcm = src.read(read_end - read_start, dtype="float32", always_2d=True)
+                if pcm.shape[1] == 1:
+                    pcm = np.repeat(pcm, 2, axis=1)
+                mix = (torch.from_numpy(np.ascontiguousarray(pcm.T)) - mean) / std
+                with torch.inference_mode():
+                    # mix stays on the CPU; apply_model moves one ~8 s chunk at a time
+                    # to the device, so VRAM use does not grow with the input length.
+                    sources = apply_model(model, mix[None], device=self._device, split=True, progress=False)
+                vocals = sources[0, stem] * std + mean
+                del sources
+                keep = vocals[:, keep_start - read_start : keep_end - read_start]
+                out.write(np.ascontiguousarray(keep.T.numpy()))
 
     def close(self) -> None:
         """Release the model and its VRAM. Safe to call more than once."""

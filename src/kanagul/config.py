@@ -34,6 +34,7 @@ DEFAULT_WHISPER = "large-v3"
 PHASED_MODEL_BYTES = 8 * 1024**3
 
 SILENCE_DB = -45.0
+DEMUCS_SEED = 0  # Demucs's random time shift is seeded, so a re-run separates (and captions) the same
 
 # Song mode splits a caption where the vocals stem goes quiet and the voice comes
 # back in (2026-12-17 diagnosis).
