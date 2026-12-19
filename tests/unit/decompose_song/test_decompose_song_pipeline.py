@@ -164,3 +164,36 @@ def test_a_song_above_full_volume_is_not_clipped_first(tmp_path):
     assert "turned down 3.5 dB" in res.message  # the music peaks at 1.5
     both = sum(sf.read(str(p))[0] for p in res.written)
     assert np.abs(both - tone * (32767 / 32768 / 1.5)).max() <= 1.1 / 32768
+
+
+# ------------------------------------------------------------------ songs that are too long
+
+
+def test_a_song_that_is_too_long_fails_before_any_work(tmp_path, temp, monkeypatch):
+    monkeypatch.setattr(pipeline.audio, "duration_if_known", lambda src: 4 * 3600 + 30.0)
+    monkeypatch.setattr(pipeline.audio, "extract_checked", lambda *a, **kw: pytest.fail("decoded it"))
+    model, ui = FakeModel(), FakeUi()
+    [res] = _run([_song(tmp_path)], model, ui)
+    assert (res.status, res.message) == ("failed", "song.wav: 4 h 1 min is too long; cut it into parts of at most 3 h 22 min")
+    assert model.made == 0 and ui.stages == [] and list(temp.iterdir()) == []
+
+
+def test_an_unrecorded_length_is_checked_before_separating(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline.audio, "duration_if_known", lambda src: None)
+    monkeypatch.setattr(pipeline, "_LONGEST_S", 0.5)
+    model, ui = FakeModel(), FakeUi()
+    [res] = _run([_song(tmp_path)], model, ui)
+    assert res.status == "failed" and "too long" in res.message
+    assert model.made == 0 and ui.stages == ["audio"]
+
+
+def test_a_song_at_the_limit_is_split_and_a_long_one_does_not_stop_the_batch(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "_LONGEST_S", 1.0)
+    long = wav(tmp_path / "long.wav", sine(1.5, 0.5))
+    results = _run([long, _song(tmp_path)], FakeModel())
+    assert [r.status for r in results] == ["failed", "ok"]
+
+
+def test_the_longest_song_fits_in_a_wav():
+    """The separated vocals are 32-bit stereo, and a WAV loses whatever is past 4 GB without an error."""
+    assert pipeline._LONGEST_S * 44100 * 2 * 4 < 2**32 - 1024

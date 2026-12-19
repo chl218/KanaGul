@@ -21,7 +21,7 @@ Both files are 16-bit 44.1 kHz stereo. A 4-minute song takes about 7 seconds on 
 
 ## Good to know
 
-- Files longer than about 3 h 20 min fail, and only after several minutes of work. Cut them up first.
+- Songs longer than 3 h 22 min are refused. Cut them up first.
 - The music is the song minus the vocals, so the two files add back up to the song.
 - If either file would be louder than a `.wav` can hold, both are turned down by the same amount, and the
   summary says by how much. This is common with loud songs.

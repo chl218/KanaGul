@@ -19,6 +19,8 @@ from audio_tool.common.progress import SavedResult, UiLike
 from audio_tool.decompose_song.stems import save_stems
 
 _RATE = 44100  # what the model works at
+# The separated vocals are a 32-bit stereo WAV, which holds 4 GB: 3 h 22 min 54 s.
+_LONGEST_S = (3 * 60 + 22) * 60.0
 _VOCALS, _MUSIC = ".vocals.wav", ".music.wav"
 
 
@@ -27,6 +29,18 @@ class Separator(Protocol):
         self, wav44: Path, out_dir: Path, on_progress: Callable[[float], None] | None = None
     ) -> Path: ...
     def close(self) -> None: ...
+
+
+def _hours(minutes: int) -> str:
+    return f"{minutes // 60} h {minutes % 60} min"
+
+
+def _refuse_if_too_long(media: Path, seconds: float | None) -> None:
+    if seconds is not None and seconds > _LONGEST_S:
+        raise audio.MediaError(
+            f"{media.name}: {_hours(math.ceil(seconds / 60))} is too long; "
+            f"cut it into parts of at most {_hours(int(_LONGEST_S // 60))}"
+        )
 
 
 def _turned_down(gain: float) -> str:
@@ -43,6 +57,7 @@ def run(
     engine: list[Separator] = []  # made when the first song needs it, then kept
 
     def split(media: Path, targets: list[Path]) -> str:
+        _refuse_if_too_long(media, audio.duration_if_known(media))
         with tempfile.TemporaryDirectory(prefix="audio-tool-", ignore_cleanup_errors=True) as tmp:
             mix = Path(tmp) / "mix.wav"
             ui.stage(media, "audio")
@@ -50,6 +65,7 @@ def run(
             length, warning = audio.extract_checked(
                 media, mix, _RATE, 2, lambda done, total: ui.progress(media, done, total), floating=True
             )
+            _refuse_if_too_long(media, length)  # not every file records its length
 
             def report(seconds: float) -> None:
                 ui.progress(media, min(seconds, length), length)
