@@ -85,6 +85,32 @@ def test_report_sorted_by_time_and_includes_detail(tmp_path):
     )
 
 
+def test_whole_file_warning_shows_no_time_and_no_caption(tmp_path):
+    caps = {TrackKind.NATIVE: [Caption(0.0, 2.0, "一")], TrackKind.EN: [Caption(0.0, 2.0, "One")]}
+    write_report(
+        tmp_path / "r.txt",
+        tool="translate",
+        media_name="s.srt",
+        lang="ja",
+        sources={},
+        models={},
+        warnings=[],
+        flags=[
+            Flag(0.0, TrackKind.EN, FlagReason.READING_SPEED, "一", "30.0 characters per second", caption=0),
+            Flag(0.0, TrackKind.EN, FlagReason.PUBLISHED_IGNORED, "", "s.en.txt: 1 lines, expected 3"),
+        ],
+        captions_by_track=caps,
+    )
+    assert (tmp_path / "r.txt").read_text("utf-8").split("Flags: 2\n\n")[1] == (
+        "whole file  [en]  published file ignored\n"
+        "    detail: s.en.txt: 1 lines, expected 3\n\n"
+        "00:00:00,000  [en]  reading speed above 20 characters per second\n"
+        "    detail: 30.0 characters per second\n"
+        "    native: 一\n"
+        "    en: One\n"
+    )
+
+
 def test_report_labels_times_and_notes_them(tmp_path):
     write_report(
         tmp_path / "r.txt",

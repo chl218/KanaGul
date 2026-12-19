@@ -123,7 +123,9 @@ def test_wrong_count_for_lyrics_is_ignored_with_warning(tmp_path):
     [res] = rig.run([srt(tmp_path)])
     assert res.sources[TrackKind.EN] == "generated"
     assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", "T1"]
-    assert "published file ignored" in report(tmp_path)
+    assert report(tmp_path).endswith(
+        "whole file  [en]  published file ignored\n    detail: song.en.txt: 1 lines, expected 3\n"
+    )
     assert any("song.en.txt" in w for w in rig.ui.warnings)
 
 

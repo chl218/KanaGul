@@ -460,7 +460,8 @@ def test_published_roman_count_mismatch_falls_back_and_reports(tmp_path):
     (tmp_path / "song.roman.txt").write_text("only one\n", encoding="utf-8")
     [res] = Rig().run([media(tmp_path)])
     assert res.sources[TrackKind.ROMAN] == "generated"
-    assert "published file ignored" in report(tmp_path)
+    assert "whole file  [roman]  published file ignored\n    detail: song.roman.txt: 1 lines, expected 2\n" in report(tmp_path)
+    assert "native: \n" not in report(tmp_path)
 
 
 def test_old_english_alone_does_not_skip(tmp_path):

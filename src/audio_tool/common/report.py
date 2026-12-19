@@ -12,6 +12,7 @@ _CHECK_REASONS = {
     FlagReason.PERSPECTIVE_FLIP,
     FlagReason.STIFF_ENGLISH,
 }
+_WHOLE_FILE_REASONS = {FlagReason.PUBLISHED_IGNORED}  # about no caption, so shown without a time or text
 
 
 def _flat(text: str) -> str:
@@ -60,12 +61,16 @@ def write_report(
         lines.append("")
     if not flags:
         lines.append("No flags.")
-    for n, flag in enumerate(sorted(flags, key=lambda f: f.time)):
+    for n, flag in enumerate(sorted(flags, key=lambda f: (f.reason not in _WHOLE_FILE_REASONS, f.time))):
         if n:
             lines.append("")
-        lines.append(f"{time_label(flag.time)}  [{flag.track.value}]  {flag.reason.value}")
+        whole_file = flag.reason in _WHOLE_FILE_REASONS
+        place = "whole file" if whole_file else time_label(flag.time)
+        lines.append(f"{place}  [{flag.track.value}]  {flag.reason.value}")
         if flag.detail:
             lines.append(f"    detail: {_flat(flag.detail)}")
+        if whole_file:
+            continue
         native = _text_for(captions_by_track.get(TrackKind.NATIVE), flag)
         lines.append(f"    native: {native if native is not None else _flat(flag.text)}")
         if flag.track == TrackKind.EN or flag.reason in _CHECK_REASONS:
