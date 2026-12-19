@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -199,7 +199,7 @@ def _matched_english(job: _Job, rt: _Runtime, pub: Published, known: list[str | 
         texts[i], job.from_file[i] = text, from_file
     # A caption that shows the file's English is not a failed or retried translation.
     job.flags += [f for f, i in zip(drafts.flags, drafts.flagged) if not job.from_file[i]]
-    job.flags += outcome.flags
+    job.flags += [replace(f, caption=ask[f.caption]) for f in outcome.flags]  # back to places in the whole file
     return texts
 
 

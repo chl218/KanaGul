@@ -251,7 +251,7 @@ def match_published(
             texts[i] = chorus[keys[i]]
             from_file[i] = True
         else:
-            flags.append(Flag(captions[i].start, TrackKind.EN, FlagReason.PUBLISHED_UNMATCHED, plain_natives[i], drafts[i]))
+            flags.append(Flag(captions[i].start, TrackKind.EN, FlagReason.PUBLISHED_UNMATCHED, plain_natives[i], drafts[i], caption=i))
             continue
         if keys[i]:
             chorus[keys[i]] = texts[i]

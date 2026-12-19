@@ -231,6 +231,17 @@ def test_guessed_lines_are_clamped_to_music_max(tmp_path):
     assert "lyric line placed with low confidence" in (tmp_path / "song.transcribe-report.txt").read_text(encoding="utf-8")
 
 
+def test_flags_on_lines_that_start_together_show_their_own_text(tmp_path):
+    m = media(tmp_path)
+    (tmp_path / "song.txt").write_text("こんにちは\n世界𠮷\nさようなら\n", encoding="utf-8")
+    aligned = [AlignedLine(10.0, 10.0, 0.9), None, AlignedLine(20.0, 22.0, 0.9)]  # the second is guessed at 10 s too
+    Rig(transcriber=FakeTranscriber([], aligned=aligned)).run([m])
+    report = (tmp_path / "song.transcribe-report.txt").read_text(encoding="utf-8")
+    entries = {e.splitlines()[0].split("]  ")[1]: e for e in report.split("\n\n") if "]  " in e}
+    assert "native: 世界𠮷" in entries["lyric line placed with low confidence"]
+    assert "native: 世界𠮷" in entries["unknown characters in romanization"]
+
+
 LRC3 = "[00:00.00]こんにちは\n[00:10.00]さよなら\n[00:20.00]こんにちは\n"
 
 

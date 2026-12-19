@@ -91,9 +91,9 @@ def test_lrc_silence_flags_only_flags():
     before = [Caption(c.start, c.end, c.text) for c in caps]
     flags = lrc_silence_flags(caps, E([(9, 13)]))
     assert caps == before
-    assert [(f.time, f.text, f.reason) for f in flags] == [
-        (10, "い", FlagReason.LRC_OVER_SILENCE),
-        (12, "う", FlagReason.LRC_OVER_SILENCE),
+    assert [(f.caption, f.time, f.text, f.reason) for f in flags] == [
+        (1, 10, "い", FlagReason.LRC_OVER_SILENCE),
+        (2, 12, "う", FlagReason.LRC_OVER_SILENCE),
     ]
     assert all(f.track == TrackKind.NATIVE for f in flags)
 

@@ -396,7 +396,7 @@ def _lyric_captions(job: FileJob, rt: _Runtime, lang: Lang) -> None:
         for i in guessed:
             job.flags.append(
                 Flag(spans[i][0], TrackKind.NATIVE, FlagReason.LOW_CONFIDENCE_ALIGNMENT, raw[i],
-                     "time estimated from neighbouring lines")
+                     "time estimated from neighbouring lines", caption=i)
             )  # fmt: skip
         job.sources[TrackKind.NATIVE] = "lyrics"
     job.plain = raw
@@ -485,7 +485,7 @@ def _stage_roman(job: FileJob, rt: _Runtime) -> None:
         texts.append(out)
         if unknown:
             job.flags.append(
-                Flag(job.native[i].start, TrackKind.ROMAN, FlagReason.UNKNOWN_CHARACTERS, plain, "".join(unknown))
+                Flag(job.native[i].start, TrackKind.ROMAN, FlagReason.UNKNOWN_CHARACTERS, plain, "".join(unknown), caption=i)
             )
     job.roman = _derived(job, texts)
     used = pub is not None and job.pub_roman is not None and any(pub)

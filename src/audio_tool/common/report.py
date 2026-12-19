@@ -18,9 +18,14 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def _text_at(captions: list[Caption] | None, start: float) -> str | None:
-    for cap in captions or []:
-        if cap.start == start:
+def _text_for(captions: list[Caption] | None, flag: Flag) -> str | None:
+    """The text of the flagged caption. Several captions can start at the same time, so the time
+    is only used for a flag that names no caption."""
+    captions = captions or []
+    if flag.caption is not None:
+        return _flat(captions[flag.caption].text) if flag.caption < len(captions) else None
+    for cap in captions:
+        if cap.start == flag.time:
             return _flat(cap.text)
     return None
 
@@ -61,10 +66,10 @@ def write_report(
         lines.append(f"{time_label(flag.time)}  [{flag.track.value}]  {flag.reason.value}")
         if flag.detail:
             lines.append(f"    detail: {_flat(flag.detail)}")
-        native = _text_at(captions_by_track.get(TrackKind.NATIVE), flag.time)
+        native = _text_for(captions_by_track.get(TrackKind.NATIVE), flag)
         lines.append(f"    native: {native if native is not None else _flat(flag.text)}")
         if flag.track == TrackKind.EN or flag.reason in _CHECK_REASONS:
-            english = _text_at(captions_by_track.get(TrackKind.EN), flag.time)
+            english = _text_for(captions_by_track.get(TrackKind.EN), flag)
             if english is not None:
                 lines.append(f"    en: {english}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

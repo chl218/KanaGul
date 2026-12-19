@@ -60,10 +60,13 @@ def lrc_silence_flags(captions: list[Caption], energy: Energy) -> list[Flag]:
     Lyrics come from the user, so nothing is dropped; the captions are untouched.
     """
     flags = []
-    for cap in captions:
+    for i, cap in enumerate(captions):
         level = energy(cap.start, cap.end)
         if level < SILENCE_DB:
             flags.append(
-                Flag(cap.start, TrackKind.NATIVE, FlagReason.LRC_OVER_SILENCE, cap.text, f"vocal energy {level:.1f} dBFS")
+                Flag(
+                    cap.start, TrackKind.NATIVE, FlagReason.LRC_OVER_SILENCE, cap.text,
+                    f"vocal energy {level:.1f} dBFS", caption=i,
+                )  # fmt: skip
             )
     return flags

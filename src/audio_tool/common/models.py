@@ -54,6 +54,7 @@ class Flag:
     reason: FlagReason
     text: str
     detail: str = ""
+    caption: int | None = None  # its index in the native track; None when it is about no single caption
 
 
 def track_suffixes(lang: Lang, cantonese_style: Literal["yale", "jyutping"]) -> dict[TrackKind, str]:

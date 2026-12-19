@@ -142,6 +142,7 @@ def check_translations(
                     FlagReason.CHECK_FAILED,
                     captions[first].text,
                     f"captions {first + 1}–{lost[-1] + 1}",
+                    caption=first,
                 )
             )
         for k, i in enumerate(items, start=1):
@@ -150,11 +151,11 @@ def check_translations(
             ok, reason, flip, stiff = done[k]
             cap = captions[i]
             if not ok:
-                flags.append(Flag(cap.start, TrackKind.EN, FlagReason.CHECK_MISMATCH, cap.text, reason))
+                flags.append(Flag(cap.start, TrackKind.EN, FlagReason.CHECK_MISMATCH, cap.text, reason, caption=i))
             if mode == "music" and flip:
-                flags.append(Flag(cap.start, TrackKind.EN, FlagReason.PERSPECTIVE_FLIP, cap.text))
+                flags.append(Flag(cap.start, TrackKind.EN, FlagReason.PERSPECTIVE_FLIP, cap.text, caption=i))
             if mode == "music" and stiff:
-                flags.append(Flag(cap.start, TrackKind.EN, FlagReason.STIFF_ENGLISH, cap.text))
+                flags.append(Flag(cap.start, TrackKind.EN, FlagReason.STIFF_ENGLISH, cap.text, caption=i))
         if on_batch is not None:
             on_batch(b, len(batches))
 

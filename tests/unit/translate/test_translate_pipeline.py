@@ -362,3 +362,69 @@ def test_the_report_says_which_english_won(tmp_path):
     rig.run([tmp_path / "song.lrc"])
     assert "From txt" in (tmp_path / "song.ja-en.lrc").read_text("utf-8")
     assert any("song.txt used instead of the English lines in song.lrc" in w for w in rig.ui.warnings)
+
+
+# ------------------------------------------------------------------ captions that start together
+
+
+def _together(folder, *lines):
+    """Captions that all start at 1 s, as when two people speak at once."""
+    src = folder / "song.ja.srt"
+    src.write_bytes(render_srt([Caption(1.0, 3.0, t) for t in lines]).encode("utf-8"))
+    return src
+
+
+def _flagged(folder, reason):
+    """The lines below each report entry with this reason."""
+    entries = report(folder).split("\n\n")
+    return [[line.strip() for line in e.strip().splitlines()[1:]] for e in entries if reason in e.splitlines()[0]]
+
+
+def test_failed_captions_that_start_together_show_their_own_text(tmp_path):
+    Rig(FakeOllama(crash=OllamaUnavailable("down"))).run([_together(tmp_path, "こんにちは", "世界")])
+    assert _flagged(tmp_path, "translation failed") == [
+        ["native: こんにちは", "en: [translation failed]"],
+        ["native: 世界", "en: [translation failed]"],
+    ]
+
+
+class _SecondIsBad(FakeOllama):
+    """Good, short English for the first caption; long English for the second, which the check dislikes."""
+
+    long = "this english line is far too long to read in the time"
+
+    def chat_json(self, model, system, user, temperature=0.2, schema=None):
+        ids = [int(m) for m in re.findall(r"^\[(\d+)\]", user, re.M)]
+        if '"translations"' in system:
+            return json.dumps({"translations": [{"n": n, "en": self.long if n == 2 else "Hi"} for n in ids]})
+        if '"results"' in system:
+            bad = {"ok": False, "reason": "wrong", "perspective_flip": True, "stiff": True}
+            return json.dumps({"results": [{"n": n, "ok": True, "reason": ""} | (bad if n == 2 else {}) for n in ids]})
+        return super().chat_json(model, system, user, temperature, schema)
+
+
+@pytest.mark.parametrize("reason", ["reading speed", "meaning mismatch", "perspective changes", "stiff or literal"])
+def test_second_caption_of_a_shared_start_shows_its_own_text(tmp_path, reason):
+    Rig(_SecondIsBad()).run([_together(tmp_path, "こんにちは", "世界")], music=True, check=True)
+    [lines] = _flagged(tmp_path, reason)
+    assert lines[-2:] == ["native: 世界", "en: This english line is far too long to read in the time"]
+
+
+def test_check_that_could_not_run_shows_the_first_caption_it_missed(tmp_path):
+    class NoSecond(FakeOllama):
+        def chat_json(self, model, system, user, temperature=0.2, schema=None):
+            if '"results"' in system:
+                return json.dumps({"results": [{"n": 1, "ok": True, "reason": ""}]})
+            return super().chat_json(model, system, user, temperature, schema)
+
+    Rig(NoSecond()).run([_together(tmp_path, "こんにちは", "世界")], check=True)
+    [lines] = _flagged(tmp_path, "check could not run")
+    assert lines[-2:] == ["native: 世界", "en: T2"]
+
+
+def test_unmatched_caption_after_one_without_words_shows_its_own_text(tmp_path):
+    src = _together(tmp_path, "♪", "こんにちは", "世界")
+    (tmp_path / "song.en.txt").write_text("Hello\n", "utf-8")
+    Rig().run([src])
+    assert texts(tmp_path / "song.ja-en.srt") == ["♪", "Hello", "T2"]
+    assert _flagged(tmp_path, "not from the published") == [["detail: T2", "native: 世界", "en: T2"]]

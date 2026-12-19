@@ -249,13 +249,13 @@ def format_english(text: str) -> str:
 def reading_speed_flags(native: list[Caption], english: list[Caption]) -> list[Flag]:
     """A READING_SPEED flag for every English caption over MAX_CPS characters per second."""
     flags = []
-    for nat, en in zip(native, english):
+    for i, (nat, en) in enumerate(zip(native, english)):
         chars = len(en.text.replace("\n", "").replace("\r", ""))
         duration = en.end - en.start
         if en.text == TRANSLATION_FAILED:
             continue
         if chars and duration > 0 and chars / duration > MAX_CPS:
-            flags.append(Flag(nat.start, TrackKind.EN, FlagReason.READING_SPEED, nat.text, f"{chars / duration:.1f} characters per second"))
+            flags.append(Flag(nat.start, TrackKind.EN, FlagReason.READING_SPEED, nat.text, f"{chars / duration:.1f} characters per second", caption=i))
     return flags
 
 
@@ -301,7 +301,7 @@ def translate_captions(
 
     def flag(rep: int, reason: FlagReason) -> None:
         for i in groups[rep]:
-            flagged.append((i, Flag(captions[i].start, TrackKind.EN, reason, captions[i].text)))
+            flagged.append((i, Flag(captions[i].start, TrackKind.EN, reason, captions[i].text, caption=i)))
 
     def assign(rep: int, en: str, ok: bool = True) -> None:
         for i in groups[rep]:
