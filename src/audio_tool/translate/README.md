@@ -30,6 +30,14 @@ models.
 An SRT alone does not say that it was sung, so keep the lyrics in the same folder or pass `--music`. Watch for
 this after `transcribe --out subs`, which puts the SRT away from its lyrics.
 
+## If Ollama stops answering
+
+A call that gets no answer is tried three times. If Ollama is still silent, the rest of that file is written as
+`[translation failed]`, the file counts as failed (exit code 1), and the run goes on to the next one.
+
+Run the same command again to redo it; `--overwrite` is not needed. If you have edited the unfinished English,
+or deleted its report, the file is left alone.
+
 ## Flags worth knowing
 
 - `--translation FILE`: use a published translation where it matches. A `song.en.txt` beside the input is

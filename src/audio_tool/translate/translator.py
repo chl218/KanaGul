@@ -27,6 +27,7 @@ class TranslationOutcome:
     texts: list[str]
     flags: list[Flag]
     flagged: list[int] = field(default_factory=list)  # caption index of each flag, parallel to `flags`
+    gave_up: bool = False  # Ollama stopped answering, so the rest was never translated
 
 
 # ------------------------------------------------------------------ grouping
@@ -362,4 +363,4 @@ def translate_captions(
     out = [t if t is not None else TRANSLATION_FAILED for t in texts]
     if mode == "music":
         out = [format_english(t) if i in generated else t for i, t in enumerate(out)]
-    return TranslationOutcome(out, [f for _, f in flagged], [i for i, _ in flagged])
+    return TranslationOutcome(out, [f for _, f in flagged], [i for i, _ in flagged], gave_up=dead)

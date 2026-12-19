@@ -6,10 +6,14 @@ exception marks that file failed ("<stage>: <error>") and the run continues.
 
 With --check every file is translated first, then the translation model is unloaded, then
 every file is checked, because the two models do not fit in GPU memory together.
+
+When Ollama stops answering, the English is written with placeholders, the file counts as
+failed, and its report lets the next run redo it, unless the English was edited since.
 """
 
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -21,7 +25,7 @@ from audio_tool.common.progress import FileResult, Status, UiLike
 from audio_tool.common.report import write_report
 from audio_tool.common.text import has_words
 from audio_tool.translate.check import check_translations
-from audio_tool.translate.config import DEFAULT_CHECK_LLM, DEFAULT_LLM
+from audio_tool.translate.config import DEFAULT_CHECK_LLM, DEFAULT_LLM, TRANSLATION_FAILED
 from audio_tool.translate.documents import (
     Document,
     english_captions,
@@ -36,8 +40,9 @@ from audio_tool.translate.ollama_client import ChatClient, OllamaUnavailable
 from audio_tool.translate.published import Published, find_published, pair_lyric_lines
 from audio_tool.translate.translator import reading_speed_flags, translate_captions
 
-_SWITCH_TRIES = 3
-_SWITCH_DELAY_S = 2.0
+_TRIES = 3
+_RETRY_DELAY_S = 2.0
+_UNFINISHED = "Unfinished:"  # starts the report line that lets the next run redo the file
 
 
 class UnloadingChatClient(ChatClient, Protocol):
@@ -57,38 +62,28 @@ class TranslateOptions:
     lyric_marks: Literal["none", "notes", "italic"] = "none"
 
 
-class _SwitchRetry:
-    """Retries the first call after a model switch.
+class _Retry:
+    """Retries a call Ollama did not answer.
 
-    Ollama intermittently answers HTTP 500 when a model is loaded right after
-    another was unloaded. Later calls to the same model fail straight away.
+    Ollama intermittently answers HTTP 500 when a model is loaded right after another
+    was unloaded, and one such moment must not cost the rest of a file.
     """
 
     def __init__(self, inner: ChatClient, sleep: Callable[[float], None]):
         self._inner = inner
         self._sleep = sleep
-        self._warm: str | None = None
 
     def chat_json(
         self, model: str, system: str, user: str, temperature: float = 0.2, schema: dict | None = None
     ) -> str:
-        if model == self._warm:
-            return self._inner.chat_json(model, system, user, temperature, schema)
-        for attempt in range(_SWITCH_TRIES):
+        for attempt in range(_TRIES):
             try:
-                reply = self._inner.chat_json(model, system, user, temperature, schema)
+                return self._inner.chat_json(model, system, user, temperature, schema)
             except OllamaUnavailable:
-                if attempt == _SWITCH_TRIES - 1:
+                if attempt == _TRIES - 1:
                     raise
-                self._sleep(_SWITCH_DELAY_S)
-            else:
-                self._warm = model
-                return reply
+                self._sleep(_RETRY_DELAY_S)
         raise AssertionError("unreachable")
-
-    def forget(self, model: str) -> None:
-        if self._warm == model:
-            self._warm = None
 
 
 @dataclass
@@ -104,6 +99,8 @@ class _Job:
     published_name: str = ""  # the file the English came from
     used_llm: bool = False
     checked: bool = False
+    gave_up: bool = False  # Ollama stopped answering during the translation
+    unfinished: str = ""  # why the English has to be redone
     flags: list[Flag] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -116,7 +113,7 @@ class _Job:
 @dataclass
 class _Runtime:
     opts: TranslateOptions
-    chat: _SwitchRetry
+    chat: _Retry
     ui: UiLike
     written: set[Path] = field(default_factory=set)
 
@@ -124,6 +121,30 @@ class _Runtime:
 def _warn(job: _Job, rt: _Runtime, message: str) -> None:
     job.warnings.append(message)
     rt.ui.warn(f"{job.path.name}: {message}")
+
+
+# ------------------------------------------------------------------ unfinished files
+
+
+def _fingerprint(target: Path) -> str:
+    return f"SHA-256 {hashlib.sha256(target.read_bytes()).hexdigest()}"
+
+
+def _mark_unfinished(target: Path, report: Path) -> None:
+    """Note in the report that `target` has to be redone, and what it looked like."""
+    with report.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(f"\n{_UNFINISHED} the next run redoes {target.name} unless it was changed ({_fingerprint(target)}).\n")
+
+
+def _why_keep(target: Path, report: Path) -> str | None:
+    """Why existing English is not replaced; None when it is unfinished and nobody touched it since."""
+    text = report.read_text("utf-8", errors="replace") if report.exists() else ""
+    mark = next((line for line in text.splitlines() if line.startswith(_UNFINISHED)), None)
+    if mark is None:
+        return f"output exists ({target.name}); use --overwrite"
+    if _fingerprint(target) not in mark:
+        return f"unfinished, but {target.name} was changed since; use --overwrite to redo it"
+    return None
 
 
 # ------------------------------------------------------------------ stages
@@ -139,8 +160,10 @@ def _stage_read(job: _Job, rt: _Runtime) -> None:
     if target.resolve() in rt.written:
         raise ValueError(f"another input in this run already writes {target.name}")
     if target.exists() and not opts.overwrite:
-        job.status, job.message = "skipped", f"output exists ({target.name}); use --overwrite"
-        return
+        keep = _why_keep(target, report_path(doc, opts.out))
+        if keep is not None:
+            job.status, job.message = "skipped", keep
+            return
     rt.written.add(target.resolve())
     if opts.lyric_marks != "none" and not (doc.fmt == "srt" and doc.music):
         _warn(job, rt, "--lyric-marks ignored: it applies only to the .srt of a song")
@@ -172,6 +195,7 @@ def _lyric_english(job: _Job, rt: _Runtime, pub: Published | None, known: list[s
         rt.chat, rt.opts.llm, doc.captions, doc.lang, doc.mode,
         lambda done, total: rt.ui.progress(job.path, done, total), known=known, stanza_gap=doc.stanza_gap,
     )  # fmt: skip
+    job.gave_up = outcome.gave_up
     job.flags += outcome.flags  # captions with published English are neither sent nor flagged
     return outcome.texts
 
@@ -188,6 +212,7 @@ def _matched_english(job: _Job, rt: _Runtime, pub: Published, known: list[str | 
     drafts = translate_captions(
         rt.chat, llm, doc.captions, doc.lang, doc.mode, on_batch, known=known, stanza_gap=doc.stanza_gap
     )
+    job.gave_up = drafts.gave_up
     ask = [i for i, text in enumerate(known) if text is None]  # captions without words have nothing to match
     captions = [doc.captions[i] for i in ask]
     outcome = match_published(
@@ -217,6 +242,13 @@ def _stage_english(job: _Job, rt: _Runtime) -> None:
     job.english = [t if has_words(c.text) else c.text for c, t in zip(doc.captions, texts)]
     for message in doc.warnings:
         _warn(job, rt, message)
+    missing = job.english.count(TRANSLATION_FAILED)
+    if job.gave_up and missing:
+        job.unfinished = (
+            f"{missing} of {len(doc.captions)} captions not translated (Ollama stopped answering); "
+            "run it again to redo this file"
+        )
+        _warn(job, rt, job.unfinished)
     used = sum(job.from_file)
     job.source = f"published ({used}/{len(doc.captions)} captions from {job.published_name})" if used else "generated"
     job.flags += reading_speed_flags(doc.captions, english_captions(doc, job.english))
@@ -226,6 +258,8 @@ def _stage_english(job: _Job, rt: _Runtime) -> None:
 
 
 def _stage_check(job: _Job, rt: _Runtime) -> None:
+    if job.unfinished:
+        return
     doc = job.document
     skip = {n for n, (c, used) in enumerate(zip(doc.captions, job.from_file), start=1) if used or not has_words(c.text)}
     if len(skip) == len(doc.captions):
@@ -255,6 +289,8 @@ def _stage_write(job: _Job, rt: _Runtime) -> None:
         sources={TrackKind.EN: job.source}, models=models, flags=job.flags, captions_by_track=tracks,
         warnings=job.warnings, time_label=time_label(doc), time_note=f"{read_as} {places}",
     )  # fmt: skip
+    if job.unfinished:
+        _mark_unfinished(output_path(doc, opts.out), report_path(doc, opts.out))
 
 
 # ------------------------------------------------------------------ runner
@@ -281,6 +317,8 @@ def _run_stages(job: _Job, rt: _Runtime, stages: list[_Stage]) -> None:
 
 def _finish(job: _Job, rt: _Runtime) -> FileResult:
     doc = job.doc
+    if job.status == "ok" and job.unfinished:
+        job.status, job.message = "failed", job.unfinished
     if job.status == "ok" and doc is not None:
         job.message = "as song" if doc.music else "as speech"
     result = FileResult(
@@ -303,7 +341,7 @@ def run(
     ui: UiLike,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[FileResult]:
-    rt = _Runtime(opts, _SwitchRetry(client, sleep), ui)
+    rt = _Runtime(opts, _Retry(client, sleep), ui)
     jobs = [_Job(path, i) for i, path in enumerate(inputs, start=1)]
     results = []
     for job in jobs:
@@ -317,7 +355,6 @@ def run(
         client.unload(opts.llm)
     except OllamaUnavailable as e:
         ui.warn(f"could not unload {opts.llm}: {e}")
-    rt.chat.forget(opts.llm)
     for job in jobs:
         _run_stages(job, rt, _CHECK + _WRITE)
     return [_finish(job, rt) for job in jobs]

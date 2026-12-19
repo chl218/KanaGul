@@ -238,7 +238,7 @@ def test_ollama_500_after_a_model_load_is_retried(tmp_path):
 def test_ollama_retry_gives_up_after_three_tries(tmp_path):
     rig = Rig(FakeOllama(fail_first=99))
     [res] = rig.run([srt(tmp_path)])
-    assert res.status == "ok" and rig.ollama.attempts == 3
+    assert res.status == "failed" and rig.ollama.attempts == 3
     assert texts(tmp_path / "song.ja-en.srt") == ["[translation failed]"] * 3
 
 
@@ -430,3 +430,122 @@ def test_unmatched_caption_after_one_without_words_shows_its_own_text(tmp_path):
     Rig().run([src])
     assert texts(tmp_path / "song.ja-en.srt") == ["♪", "Hello", "T2"]
     assert _flagged(tmp_path, "not from the published") == [["detail: T2", "native: 世界", "en: T2"]]
+
+
+# ------------------------------------------------------------------ Ollama stops answering
+
+
+class _Flaky(FakeOllama):
+    """Ollama that does not answer the calls `down` is true for (calls count from 1)."""
+
+    def __init__(self, down):
+        super().__init__()
+        self.down, self.calls = down, 0
+
+    def chat_json(self, *args, **kwargs):
+        self.calls += 1
+        if self.down(self.calls):
+            raise OllamaUnavailable("down")
+        return super().chat_json(*args, **kwargs)
+
+
+WORDS = ("猫", "犬", "鳥", "魚")
+FAILED = "[translation failed]"
+UNFINISHED = "2 of 4 captions not translated (Ollama stopped answering); run it again to redo this file"
+
+
+def _two_stanzas(folder, name="song.ja.srt"):
+    """Four captions sent two at a time: in a song, call 1 reads the meaning, 2 and 3 translate."""
+    src = folder / name
+    times = (0.0, 3.0, 60.0, 63.0)
+    src.write_bytes(render_srt([Caption(s, s + 2.0, w) for s, w in zip(times, WORDS)]).encode("utf-8"))
+    return src
+
+
+def _unfinished(folder, **opts):
+    """A song whose second half was not translated because Ollama went away."""
+    src = _two_stanzas(folder)
+    [res] = Rig(_Flaky(lambda n: n > 2)).run([src], music=True, **opts)
+    return src, res
+
+
+def test_a_brief_failure_in_the_middle_is_retried(tmp_path):
+    rig = Rig(_Flaky(lambda n: n in (3, 4)))
+    [res] = rig.run([_two_stanzas(tmp_path)], music=True)
+    assert res.status == "ok" and rig.sleeps == [2.0, 2.0]
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", "T3", "T4"]
+
+
+def test_a_file_ollama_did_not_finish_is_failed(tmp_path):
+    _, res = _unfinished(tmp_path)
+    assert (res.status, res.message) == ("failed", UNFINISHED)
+    assert texts(tmp_path / "song.ja-en.srt") == ["T1", "T2", FAILED, FAILED]
+    assert f"  - {UNFINISHED}\n" in report(tmp_path)
+    assert report(tmp_path).count("[en]  translation failed") == 2
+
+
+def test_the_next_file_is_still_tried(tmp_path):
+    a, b = _two_stanzas(tmp_path, "a.ja.srt"), _two_stanzas(tmp_path, "b.ja.srt")
+    results = Rig(_Flaky(lambda n: 3 <= n <= 5)).run([a, b], music=True)
+    assert [r.status for r in results] == ["failed", "ok"]
+
+
+def test_an_unfinished_file_is_not_checked(tmp_path):
+    src = _two_stanzas(tmp_path)
+    rig = Rig(_Flaky(lambda n: 3 <= n <= 5))
+    [res] = rig.run([src], music=True, check=True)
+    assert res.message == UNFINISHED and rig.ollama.check_calls == []
+
+
+def test_unusable_replies_do_not_make_a_file_unfinished(tmp_path):
+    class Useless(FakeOllama):
+        def chat_json(self, *args, **kwargs):
+            return "{}"
+
+    src = srt(tmp_path)
+    assert Rig(Useless()).run([src])[0].status == "ok"
+    assert texts(tmp_path / "song.ja-en.srt") == [FAILED] * 3
+    assert Rig().run([src])[0].status == "skipped"
+
+
+def test_a_file_fully_covered_by_published_english_is_finished(tmp_path):
+    (tmp_path / "song.en.txt").write_text("Hello\n", "utf-8")
+    rig = Rig(_Flaky(lambda n: n <= 3))  # the drafts fail, then the matching works
+    [res] = rig.run([srt(tmp_path, ("こんにちは",))])
+    assert res.status == "ok" and texts(tmp_path / "song.ja-en.srt") == ["Hello"]
+
+
+@pytest.mark.parametrize("name", ["song.ja.srt", "song.lrc", "song.txt"])
+def test_the_next_run_redoes_an_unfinished_file(tmp_path, name):
+    src = tmp_path / name
+    if name.endswith("srt"):
+        srt(tmp_path)
+    else:
+        src.write_text(LRC3 if name.endswith("lrc") else "猫がいる\n歩く\n", "utf-8")
+    assert Rig(FakeOllama(crash=OllamaUnavailable("down"))).run([src])[0].status == "failed"
+    assert Rig(FakeOllama(crash=OllamaUnavailable("down"))).run([src])[0].status == "failed"
+    assert Rig().run([src])[0].status == "ok"
+    assert FAILED not in (tmp_path / f"song.ja-en{src.suffix}").read_text("utf-8")
+    assert Rig(FakeOllama(forbid=True)).run([src])[0].status == "skipped"
+
+
+def test_an_unfinished_file_in_the_out_folder_is_redone(tmp_path):
+    src, _ = _unfinished(tmp_path, out=tmp_path / "subs")
+    assert Rig().run([src], music=True, out=tmp_path / "subs")[0].status == "ok"
+
+
+def test_an_unfinished_file_edited_by_hand_is_kept(tmp_path):
+    src, _ = _unfinished(tmp_path)
+    out = tmp_path / "song.ja-en.srt"
+    mine = out.read_bytes().replace(b"T1", b"My own line")
+    out.write_bytes(mine)
+    [res] = Rig(FakeOllama(forbid=True)).run([src], music=True)
+    assert res.status == "skipped" and out.read_bytes() == mine
+    assert res.message == "unfinished, but song.ja-en.srt was changed since; use --overwrite to redo it"
+
+
+def test_an_unfinished_file_without_its_report_is_kept(tmp_path):
+    src, _ = _unfinished(tmp_path)
+    (tmp_path / "song.translate-report.txt").unlink()
+    [res] = Rig(FakeOllama(forbid=True)).run([src], music=True)
+    assert res.status == "skipped" and "output exists" in res.message

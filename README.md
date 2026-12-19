@@ -46,8 +46,8 @@ audio-tool decompose-video "clip.mp4"        # clip.audio.wav
 ```
 
 Every tool takes files, patterns such as `"*.mp3"`, or folders (one level deep). Results go next to each
-input, or into `--out DIR`. Existing results are skipped unless you pass `--overwrite`. `--quiet` hides the
-progress bars.
+input, or into `--out DIR`. Existing results are skipped unless you pass `--overwrite`, except
+English that `translate` could not finish. `--quiet` hides the progress bars.
 
 `audio-tool --help` lists the tools, and `audio-tool <tool> --help` lists a tool's flags.
 
